@@ -49,6 +49,12 @@ SRC_URI:append = " ${@'file://avocado-cve-debug.cfg' if d.getVar('AVOCADO_KERNEL
 # loads them eagerly since 6.10; backported. Both L4T kernels (stock and RT).
 SRC_URI += " file://0001-KVM-arm64-Drop-trapping-of-PAuth-instructions-keys.patch"
 
+# spi-tegra114 drops a software-held chip select on the next spi_message (same
+# defect and patch as linux-yocto 6.18, see avocado-linux-yocto-tegra.inc):
+# tpm_tis_spi reads zeros and a discrete SPI TPM never probes ("A TPM error
+# (256) occurred attempting the self test"). Both L4T kernels (stock and RT).
+SRC_URI += " file://0002-spi-tegra114-keep-software-CS-across-a-multi-message-.patch"
+
 # The Tegra I2C controllers. The L4T 6.8 kernel builds their drivers as modules
 # (CONFIG_I2C=m, CONFIG_I2C_TEGRA=m, CONFIG_I2C_TEGRA_BPMP=m) and no module list
 # carried them, so a 6.8 image had no I2C adapter at all: nothing on I2C bound,
