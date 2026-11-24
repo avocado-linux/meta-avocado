@@ -17,7 +17,12 @@
 #   2. do_multikernel_merge runs after do_configure and before do_compile
 #      (which calls avocado-repo-map's do_create_repo_map). From each alt-mc
 #      deploy dir it merges into ${DEPLOY_DIR}: from rpm/ exactly the RPMs the
-#      named alt-mc recipes produced, plus pulp-uploads/ additively. spdx/ is
+#      named alt-mc recipes produced, plus pulp-uploads/ additively. It lists
+#      the RPMs it published in ${DEPLOY_DIR}/avocado-multikernel/<mc>-rpms.txt,
+#      which avocado-cve-report's RPM manifest reads so it names exactly what
+#      the feed serves, and records every path it copied in
+#      ${DEPLOY_DIR}/avocado-multikernel/<mc>-copied.txt, so a later merge
+#      refreshes its own copy when the build rewrote it. spdx/ is
 #      intentionally excluded: both kernels produce SPDX files with the same
 #      unversioned package names (kernel.spdx.json etc.), so merging them into
 #      the shared deploy area causes a "files already exist" collision in
@@ -45,10 +50,54 @@ python () {
 
 do_multikernel_merge[nostamp] = "1"
 do_multikernel_merge() {
+    # Each multiconfig's RPM list, one path under rpm/ per line: invalidated
+    # before anything is copied and published only after every entry for its
+    # multiconfig, so a merge that fails or is interrupted leaves no list rather
+    # than a partial or stale one. avocado_sbom.rpms reads it at this path.
+    for pair in ${AVOCADO_MULTIKERNEL_MC_RECIPES}; do
+        merged_list="${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}-rpms.txt"
+        rm -f "${merged_list}" "${merged_list}.tmp"
+    done
+    # Multiconfigs with a recipe whose RPMs could not be merged: their list is
+    # not published, so do_rpm_manifest stops on it rather than reading every
+    # package of that recipe as built but not merged.
+    unmerged_mcs=""
+    # Multiconfigs with no record of what their merges copied (below): their
+    # first merge, or a build directory whose earlier merges kept none. Read
+    # before any entry merges, so every entry of such a multiconfig adopts.
+    unrecorded_mcs=""
+    for pair in ${AVOCADO_MULTIKERNEL_MC_RECIPES}; do
+        [ -e "${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}-copied.txt" ] || \
+            unrecorded_mcs="${unrecorded_mcs} ${pair%%:*}"
+    done
+    # Every RPM path the default multiconfig's own builds installed, from all
+    # its package_write_rpm manifests: a path one of them lists is never a
+    # merge's copy. All of them, not only the alternate's recipe: a default
+    # kernel under another recipe name can install the same path.
+    mkdir -p "${DEPLOY_DIR}/avocado-multikernel"
+    default_rpms="${DEPLOY_DIR}/avocado-multikernel/default-rpms.txt"
+    find "${SSTATE_MANIFESTS}" -maxdepth 1 -name 'manifest-*.package_write_rpm' \
+        -exec cat {} + > "${default_rpms}" 2>/dev/null || true
+
     for pair in ${AVOCADO_MULTIKERNEL_MC_RECIPES}; do
         mc="${pair%%:*}"
         recipe="${pair#*:}"
         base="${TOPDIR}/tmp-${mc}"
+        # Every path this multiconfig's merges copied, appended as copied and
+        # never cleared: this task is nostamp and its copies outlive it, so a
+        # later merge needs it to tell its own earlier copy (refreshed when the
+        # build rewrote the file under the same name) from another build's.
+        copied="${DEPLOY_DIR}/avocado-multikernel/${mc}-copied.txt"
+        # With no record yet, an RPM already in the feed that neither another
+        # multiconfig's record nor the default build claims is taken as this
+        # one's earlier copy and adopted into the record: refreshed if it
+        # differs. Without it, the first rebuild under the same
+        # name-version-release after the record was introduced would stop
+        # the build.
+        adopt=""
+        case " ${unrecorded_mcs} " in
+            *" ${mc} "*) adopt=1 ;;
+        esac
 
         # Only the named recipes' OWN RPMs may cross into the shared deploy/rpm.
         # Every other RPM the alt mc emits (base-files, systemd-conf,
@@ -93,9 +142,13 @@ do_multikernel_merge() {
         # resolve before the shell sees the function, and a nested
         # ${src#${rpmroot}/} is not worth relying on it leaving alone.
         rpmroot="${base}/deploy/rpm"
+        merged_list="${DEPLOY_DIR}/avocado-multikernel/${mc}-rpms.txt"
+        mkdir -p "$(dirname "${merged_list}")"
+        touch "${merged_list}.tmp"
         manifest="$(ls "${base}/sstate-control/manifest-"*"-${recipe}.package_write_rpm" 2>/dev/null | head -1)"
         if [ -z "${manifest}" ]; then
-            bbwarn "avocado-multikernel: no package_write_rpm manifest for '${recipe}' under ${base}/sstate-control; skipping its rpm merge"
+            bbwarn "avocado-multikernel: no package_write_rpm manifest for '${recipe}' under ${base}/sstate-control; skipping its rpm merge, so no RPM list is published for multiconfig ${mc}"
+            unmerged_mcs="${unmerged_mcs} ${mc}"
         else
             bbnote "avocado-multikernel: merging alt-mc ${mc} recipe ${recipe} rpms into ${DEPLOY_DIR}/rpm (from ${manifest})"
             while read -r src; do
@@ -108,31 +161,113 @@ do_multikernel_merge() {
                 esac
                 rel="${src#$rpmroot/}"
                 dest="${DEPLOY_DIR}/rpm/${rel}"
+                key="rpm/${rel}"
+                # Already present is still published, but only as the same
+                # file, or as this multiconfig's own copy refreshed: the feed
+                # serves that path and the RPM manifest reads its header from
+                # the feed. Two builds of one NEVRA that differ
+                # (nvidia-kernel-oot built against two kernels without one PR
+                # server) would serve one kernel's modules for the other's.
+                printf '%s\n' "${rel}" >> "${merged_list}.tmp"
                 if [ -e "${dest}" ] || [ -L "${dest}" ]; then
-                    bbnote "avocado-multikernel: skip (already present) rpm/${rel}"
-                    continue
+                    # Claimed by another multiconfig's record.
+                    claimed=""
+                    for other in "${DEPLOY_DIR}/avocado-multikernel/"*-copied.txt; do
+                        [ "${other}" = "${copied}" ] && continue
+                        if grep -qxF "${key}" "${other}" 2>/dev/null; then claimed=1; fi
+                    done
+                    # Installed by one of the default multiconfig's own builds.
+                    default_owned=""
+                    if grep -qxF "${dest}" "${default_rpms}"; then
+                        default_owned=1
+                    fi
+                    if [ -n "${adopt}" ] && [ -z "${claimed}${default_owned}" ] && \
+                       ! grep -qxF "${key}" "${copied}" 2>/dev/null; then
+                        if ! cmp -s "${src}" "${dest}"; then
+                            bbnote "avocado-multikernel: refresh ${key}: ${mc} has no record of its merges yet and neither another multiconfig's record nor the default build claims it"
+                            rm -f "${dest}"
+                            cp -a "${src}" "${dest}"
+                        fi
+                        printf '%s\n' "${key}" >> "${copied}"
+                        continue
+                    fi
+                    if cmp -s "${src}" "${dest}"; then
+                        # Another multiconfig's merge copied these same bytes:
+                        # they are published for this one too, so neither may
+                        # refresh them alone. A file no merge copied (the
+                        # default build's) is never claimed.
+                        if [ -n "${claimed}" ] && ! grep -qxF "${key}" "${copied}" 2>/dev/null; then
+                            printf '%s\n' "${key}" >> "${copied}"
+                        fi
+                        bbnote "avocado-multikernel: skip (already present) ${key}"
+                        continue
+                    fi
+                    # Ours only if this multiconfig copied it and nothing else
+                    # claims it: a file two builds share is served for both.
+                    if [ -z "${claimed}${default_owned}" ] && grep -qxF "${key}" "${copied}" 2>/dev/null; then
+                        bbnote "avocado-multikernel: refresh ${key}: an earlier merge of ${mc} copied it and ${mc} has rebuilt it"
+                        rm -f "${dest}"
+                        cp -a "${src}" "${dest}"
+                        continue
+                    fi
+                    bbfatal "avocado-multikernel: ${src} and ${dest} have the same name-version-release but differ, so the feed would serve one build's RPM for the other's. Give each multiconfig's build its own release (one PR server for every multiconfig), or, if ${dest} came from a merge that kept no record of it in ${DEPLOY_DIR}/avocado-multikernel/*-copied.txt, remove it."
                 fi
                 mkdir -p "$(dirname "${dest}")"
                 cp -a "${src}" "${dest}"
+                printf '%s\n' "${key}" >> "${copied}"
             done < "${manifest}"
         fi
 
         # pulp-uploads/ is a separate, non-sstate deploy area that does not hit
-        # the shared-area guard, so it keeps the plain additive copy of the
-        # whole tree. Merged once per pair; a second pair naming the same mc
-        # just re-walks it and skips everything.
+        # the shared-area guard, so it keeps the additive copy of the whole
+        # tree, refreshing only what this multiconfig's merges copied. Merged
+        # once per pair; a second pair naming the same mc just re-walks it and
+        # finds every file already present.
         src="${base}/deploy/pulp-uploads"
         if [ -d "${src}" ]; then
             bbnote "avocado-multikernel: merging alt-mc ${mc} deploy/pulp-uploads into ${DEPLOY_DIR}/pulp-uploads"
             ( cd "${src}" && find . -type f -o -type l ) | while read -r f; do
                 dest="${DEPLOY_DIR}/pulp-uploads/${f}"
+                key="pulp-uploads/${f#./}"
                 if [ -e "${dest}" ] || [ -L "${dest}" ]; then
+                    claimed=""
+                    for other in "${DEPLOY_DIR}/avocado-multikernel/"*-copied.txt; do
+                        [ "${other}" = "${copied}" ] && continue
+                        if grep -qxF "${key}" "${other}" 2>/dev/null; then claimed=1; fi
+                    done
+                    if cmp -s "${src}/${f}" "${dest}"; then
+                        if [ -n "${claimed}" ] && ! grep -qxF "${key}" "${copied}" 2>/dev/null; then
+                            printf '%s\n' "${key}" >> "${copied}"
+                        fi
+                        continue
+                    fi
+                    if [ -z "${claimed}" ] && grep -qxF "${key}" "${copied}" 2>/dev/null; then
+                        bbnote "avocado-multikernel: refresh ${key}: an earlier merge of ${mc} copied it and ${mc} has rebuilt it"
+                        rm -f "${dest}"
+                        cp -a "${src}/${f}" "${dest}"
+                        continue
+                    fi
+                    # Rebuilt here, but another multiconfig's merge copied
+                    # it, or no merge did: the feed keeps its copy, which is
+                    # now not this build's.
+                    bbwarn "avocado-multikernel: skip (already present) ${key}: it differs from the build of ${mc} at ${src}/${f#./}, but no merge of ${mc} owns it, so the feed keeps its older copy"
                     continue
                 fi
                 mkdir -p "$(dirname "${dest}")"
                 cp -a "${src}/${f}" "${dest}"
+                printf '%s\n' "${key}" >> "${copied}"
             done
         fi
+    done
+
+    for pair in ${AVOCADO_MULTIKERNEL_MC_RECIPES}; do
+        merged_list="${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}-rpms.txt"
+        case " ${unmerged_mcs} " in
+            *" ${pair%%:*} "*) rm -f "${merged_list}.tmp"; continue ;;
+        esac
+        [ -f "${merged_list}.tmp" ] || continue
+        sort -u -o "${merged_list}.tmp" "${merged_list}.tmp"
+        mv -f "${merged_list}.tmp" "${merged_list}"
     done
 }
 addtask multikernel_merge after do_configure before do_compile

@@ -400,6 +400,202 @@ class ManifestTests(Tree):
                  (self.pkgdata(foo="1.0-r0.1"), alt)], machine="avocado-test")
         self.assertIn("different", str(caught.exception))
 
+class PublishedTests(Tree):
+    """An alternate tree's source lists only the RPMs its merge published."""
+
+    rpm = ManifestTests.rpm
+    pkgdata = staticmethod(ManifestTests.pkgdata)
+
+    def setUp(self):
+        super().setUp()
+        self.rpm_dir = os.path.join(self.tmp, "deploy", "rpm")
+        self.rpm("kernel", version="6.6", release="r0.1")
+        self.main = (self.pkgdata(kernel="6.6-r0.1"), self.rpm_dir)
+
+    def alt(self, published, **names):
+        return (self.pkgdata(**names), self.rpm_dir, set(published))
+
+    def test_a_package_the_merge_did_not_publish_is_left_out(self):
+        self.rpm("kernel", version="5.15", release="r0.1")
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.3")
+        doc = rpms.build_manifest([self.main, self.alt(
+            ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm"],
+            kernel="5.15-r0.1", **{"nvidia-kernel-oot": "36.5.2-r0.3"})])
+        self.assertEqual([(p["name"], p["version"]) for p in doc["packages"]],
+                         [("kernel", "5.15"), ("kernel", "6.6")])
+
+    def test_a_shared_package_is_listed_once_from_the_default_tree(self):
+        self.rpm("kernel", version="5.15", release="r0.1")
+        self.rpm("base-files")
+        main = (self.pkgdata(kernel="6.6-r0.1", **{"base-files": "1.0-r0.1"}),
+                self.rpm_dir)
+        doc = rpms.build_manifest([main, self.alt(
+            ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm"],
+            kernel="5.15-r0.1", **{"base-files": "1.0-r0.1"})])
+        self.assertEqual([p["name"] for p in doc["packages"]].count("base-files"), 1)
+
+    def test_a_published_file_that_is_missing_is_an_error(self):
+        self.rpm("kernel", version="5.15", release="r0.1")
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, self.alt(
+                ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm",
+                 "cortexa76/kernel-dev-5.15-r0.1.cortexa76.rpm"],
+                kernel="5.15-r0.1", **{"kernel-dev": "5.15-r0.1"})])
+        self.assertIn("kernel-dev-5.15-r0.1.cortexa76.rpm", str(caught.exception))
+
+    def test_a_published_copy_missing_beside_another_arch_is_an_error(self):
+        self.rpm("kernel", version="5.15", release="r0.1")
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, self.alt(
+                ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm",
+                 "armv8a/kernel-5.15-r0.1.armv8a.rpm"], kernel="5.15-r0.1")])
+        self.assertIn("armv8a/kernel-5.15-r0.1.armv8a.rpm", str(caught.exception))
+
+    def test_a_list_naming_none_of_the_build_is_an_error(self):
+        self.rpm("kernel", version="5.15", release="r0.2")
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, self.alt(
+                ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm"], kernel="5.15-r0.2")])
+        self.assertIn("another build", str(caught.exception))
+
+    def test_an_empty_list_is_an_error(self):
+        self.rpm("kernel", version="5.15", release="r0.1")
+        with self.assertRaises(rpms.ManifestError):
+            rpms.build_manifest([self.main, self.alt([], kernel="5.15-r0.1")])
+
+    def test_older_releases_in_the_list_are_not_listed(self):
+        self.rpm("kernel", version="5.15", release="r0.1")
+        self.rpm("kernel", version="5.15", release="r0.2")
+        doc = rpms.build_manifest([self.main, self.alt(
+            ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm",
+             "cortexa76/kernel-5.15-r0.2.cortexa76.rpm"], kernel="5.15-r0.2")])
+        self.assertEqual([(p["version"], p["release"]) for p in doc["packages"]],
+                         [("5.15", "r0.2"), ("6.6", "r0.1")])
+
+    def merged(self, published, recipes, **names):
+        """An alternate source whose packages belong to the recipes named in
+        recipes ({package: recipe}), the merge copying OOT's."""
+        packages = {name: {"recipe": recipes.get(name, name), "version": version,
+                           "origin": "x"} for name, version in names.items()}
+        return (packages, self.rpm_dir, set(published), {"nvidia-kernel-oot"},
+                self.tree_rpm_dir)
+
+    @property
+    def tree_rpm_dir(self):
+        """The alternate multiconfig's own deploy directory."""
+        return os.path.join(self.tmp, "tmp-jetson", "deploy", "rpm")
+
+    def test_a_stale_merge_list_is_an_error(self):
+        # The list an earlier merge wrote names r0.6; this build made r0.8,
+        # which was never merged.
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.6")
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.8")
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, self.merged(
+                ["cortexa76/nvidia-kernel-oot-36.5.2-r0.6.cortexa76.rpm"], {},
+                **{"nvidia-kernel-oot": "36.5.2-r0.8"})])
+        self.assertIn("nvidia-kernel-oot: pkgdata says this build made 36.5.2-r0.8, "
+                      "which the merge list does not name (it lists 36.5.2-r0.6); "
+                      "the merge list is older than this build; rerun the feed build",
+                      str(caught.exception))
+
+    def test_a_stale_list_fails_even_with_another_package_current(self):
+        self.rpm("kernel", version="5.15", release="r0.1")
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.6")
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, self.merged(
+                ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm",
+                 "cortexa76/nvidia-kernel-oot-36.5.2-r0.6.cortexa76.rpm"], {},
+                kernel="5.15-r0.1", **{"nvidia-kernel-oot": "36.5.2-r0.7"})])
+        self.assertEqual(len(caught.exception.problems), 1)
+        self.assertIn("older than this build", caught.exception.problems[0])
+
+    def test_a_fresh_merge_list_passes(self):
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.6")
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.8")
+        doc = rpms.build_manifest([self.main, self.merged(
+            ["cortexa76/nvidia-kernel-oot-36.5.2-r0.6.cortexa76.rpm",
+             "cortexa76/nvidia-kernel-oot-36.5.2-r0.8.cortexa76.rpm"], {},
+            **{"nvidia-kernel-oot": "36.5.2-r0.8"})])
+        self.assertEqual([(p["name"], p["release"]) for p in doc["packages"]],
+                         [("kernel", "r0.1"), ("nvidia-kernel-oot", "r0.8")])
+
+    def test_an_unlisted_package_of_another_recipe_is_left_out(self):
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.8")
+        self.rpm("base-files", version="3.0.14", release="r0.2")
+        doc = rpms.build_manifest([self.main, self.merged(
+            ["cortexa76/nvidia-kernel-oot-36.5.2-r0.8.cortexa76.rpm"], {},
+            **{"nvidia-kernel-oot": "36.5.2-r0.8", "base-files": "3.0.14-r0.2"})])
+        self.assertEqual([p["name"] for p in doc["packages"]],
+                         ["kernel", "nvidia-kernel-oot"])
+
+    def test_an_empty_package_of_a_merged_recipe_is_left_out(self):
+        # package_rpm wrote no RPM for it, so the merge had none to list.
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.8")
+        self.rpm("nvidia-kernel-oot", version="36.5.2", release="r0.8",
+                 rpm_dir=self.tree_rpm_dir)
+        source = self.merged(
+            ["cortexa76/nvidia-kernel-oot-36.5.2-r0.8.cortexa76.rpm"],
+            {"nvidia-kernel-oot-dbg": "nvidia-kernel-oot"},
+            **{"nvidia-kernel-oot": "36.5.2-r0.8", "nvidia-kernel-oot-dbg": "36.5.2-r0.8"})
+        source[0]["nvidia-kernel-oot-dbg"]["size"] = 0
+        doc = rpms.build_manifest([self.main, source])
+        self.assertEqual([p["name"] for p in doc["packages"]],
+                         ["kernel", "nvidia-kernel-oot"])
+
+    def stale_packagegroup(self):
+        """A stale list that names the current kernel and an earlier release of
+        an empty ALLOW_EMPTY package of a merged recipe."""
+        self.rpm("kernel", version="5.15", release="r0.1")
+        self.rpm("nvidia-kernel-oot-pg", version="36.5.2", release="r0.6")
+        source = self.merged(
+            ["cortexa76/kernel-5.15-r0.1.cortexa76.rpm",
+             "cortexa76/nvidia-kernel-oot-pg-36.5.2-r0.6.cortexa76.rpm"],
+            {"nvidia-kernel-oot-pg": "nvidia-kernel-oot"},
+            kernel="5.15-r0.1", **{"nvidia-kernel-oot-pg": "36.5.2-r0.8"})
+        source[0]["nvidia-kernel-oot-pg"]["size"] = 0
+        return source
+
+    def test_a_stale_list_fails_on_an_empty_package_that_wrote_an_rpm(self):
+        # ALLOW_EMPTY: PKGSIZE 0, and still an RPM in the tree.
+        source = self.stale_packagegroup()
+        self.rpm("nvidia-kernel-oot-pg", version="36.5.2", release="r0.8",
+                 rpm_dir=self.tree_rpm_dir)
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, source])
+        self.assertEqual(len(caught.exception.problems), 1)
+        self.assertIn("nvidia-kernel-oot-pg: pkgdata says this build made 36.5.2-r0.8",
+                      caught.exception.problems[0])
+
+    def test_an_empty_package_with_no_rpm_in_the_tree_is_left_out(self):
+        source = self.stale_packagegroup()
+        self.rpm("kernel", version="5.15", release="r0.1", rpm_dir=self.tree_rpm_dir)
+        doc = rpms.build_manifest([self.main, source])
+        self.assertEqual([(p["name"], p["version"]) for p in doc["packages"]],
+                         [("kernel", "5.15"), ("kernel", "6.6")])
+
+    def test_an_empty_package_is_not_excused_without_the_tree(self):
+        source = self.stale_packagegroup()
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, source])
+        self.assertEqual(len(caught.exception.problems), 2)
+        self.assertIn("cannot list %s" % self.tree_rpm_dir, caught.exception.problems[0])
+        self.assertIn("older than this build", caught.exception.problems[1])
+        with self.assertRaises(rpms.ManifestError) as caught:
+            rpms.build_manifest([self.main, source[:4]])
+        self.assertIn("older than this build", str(caught.exception))
+
+    def test_the_list_round_trips(self):
+        path = rpms.merged_rpms_path(self.tmp, "jetson-l4t")
+        self.assertEqual(path, os.path.join(self.tmp, "avocado-multikernel",
+                                            "jetson-l4t-rpms.txt"))
+        self.write(os.path.relpath(path, self.tmp), "a/x.a.rpm\n\nb/y.b.rpm\n", "w")
+        self.assertEqual(rpms.read_merged_rpms(path), {"a/x.a.rpm", "b/y.b.rpm"})
+
+    def test_a_missing_list_raises(self):
+        with self.assertRaises(OSError):
+            rpms.read_merged_rpms(rpms.merged_rpms_path(self.tmp, "jetson-l4t"))
+
 class PackageSizesTests(Tree):
     def write_pkgdata(self, name, size_line):
         directory = os.path.join(self.tmp, "pkgdata", "runtime-reverse")
