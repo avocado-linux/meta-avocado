@@ -138,6 +138,30 @@ class ReportScopeTests(unittest.TestCase):
         self.assertRegex(read(REPORT_BB), r"(?m)^inherit nopackages avocado-nospdx$")
 
 
+class ImageClassTests(unittest.TestCase):
+    """The scan class goes on the image the report reads, not on every image:
+    the initramfs's result is never read, and the packages-only images write
+    no SBOM for it to scan."""
+
+    KAS = os.path.normpath(os.path.join(LAYER, "..", "kas"))
+
+    def appends(self):
+        found = []
+        for root, _, files in os.walk(self.KAS):
+            for name in files:
+                if name.endswith(".yml"):
+                    for line in read(os.path.join(root, name)).splitlines():
+                        if re.match(r"\s*IMAGE_CLASSES\b.*sbom-cve-check", line):
+                            found.append((name, line.strip()))
+        return found
+
+    def test_only_the_report_image_gets_the_class(self):
+        image = re.search(r'(?m)^AVOCADO_CVE_IMAGE \?= "([^"]+)"$', read(REPORT_BB)).group(1)
+        self.assertEqual(self.appends(), [
+            ("cve-check.yml",
+             'IMAGE_CLASSES:append:pn-%s = " sbom-cve-check"' % image)])
+
+
 class DatabaseUnpackTests(unittest.TestCase):
     def test_s_is_the_database_directory(self):
         self.assertRegex(
