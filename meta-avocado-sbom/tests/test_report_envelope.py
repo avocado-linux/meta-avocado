@@ -41,7 +41,7 @@ REQUIRED_COUNTS = {
     "entries_unreadable", "pkgdata_unreadable", "package_collisions",
     "unpatched_cves", "ignored_cves", "patched_cves", "unknown_status_cves",
     "no_cve_record_recipes", "alt_recipes", "alt_cves", "unscanned_versions",
-    "no_cve_record_versions",
+    "no_cve_record_versions", "unverified_compiled_source_cves",
 }
 
 

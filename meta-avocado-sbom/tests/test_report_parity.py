@@ -266,6 +266,68 @@ class AltVersionsTests(unittest.TestCase):
                          sorted(["6.1.1+git", ALT]))
         self.assertEqual(records[0]["coverage"], "unscanned")
 
+    def test_two_entries_that_disagree_keep_the_worse_status(self):
+        # An alternate build at the default's version files into the default
+        # record; where its filter result differs from the default's, the
+        # Unpatched one stands whichever entry comes first.
+        ignored = issue("CVE-2026-5", "Ignored", detail="not-applicable-config",
+                        description="vulnerable_code_not_present: Source code not "
+                        "compiled by config")
+        for order in ((ignored, issue("CVE-2026-5")), (issue("CVE-2026-5"), ignored)):
+            with self.subTest(first=order[0]["status"]):
+                scan = self.tree.manifest("twins", [
+                    entry("linux-raspberrypi", DEFAULT, order[0]),
+                    entry("linux-raspberrypi", DEFAULT, order[1]),
+                ])
+                # The kernel's filter result is trusted, so its Ignored stands
+                # on its own.
+                doc, _ = build_report([scan], [self.tree.machine], machine="m", status="All",
+                                      alt_trees=self.tree.alt_trees,
+                                      compiled_sources={"linux-raspberrypi"})
+                cves = doc["recipes"]["linux-raspberrypi"]["cves"]
+                self.assertEqual([(c["id"], c["status"]) for c in cves],
+                                 [("CVE-2026-5", "Unpatched")])
+                self.assertEqual(binding_rules.verdict(doc, "kernel-module-foo-6.12.87"),
+                                 ("checked", {"CVE-2026-5": "affected"}))
+                self.assertEqual((doc["counts"]["unpatched_cves"],
+                                  doc["counts"]["ignored_cves"]), (1, 0))
+
+    def test_a_single_status_report_lists_only_the_status_that_stands(self):
+        # The All report lists the CVE Unpatched, so a Patched or Ignored
+        # report must leave it out, whichever entry comes first.
+        others = (
+            issue("CVE-2026-5", "Patched", detail="fixed-version: 6.12.50"),
+            issue("CVE-2026-5", "Ignored", detail="not-applicable-config",
+                  description="vulnerable_code_not_present: Source code not "
+                  "compiled by config"),
+        )
+        for other in others:
+            for order in ((other, issue("CVE-2026-5")), (issue("CVE-2026-5"), other)):
+                with self.subTest(status=other["status"], first=order[0]["status"]):
+                    scan = self.tree.manifest("twins", [
+                        entry("linux-raspberrypi", DEFAULT, order[0]),
+                        entry("linux-raspberrypi", DEFAULT, order[1]),
+                    ])
+                    docs = {status: build_report(
+                        [scan], [self.tree.machine], machine="m", status=status,
+                        alt_trees=self.tree.alt_trees,
+                        compiled_sources={"linux-raspberrypi"})[0]
+                        for status in ("All", "Unpatched", other["status"])}
+                    self.assertEqual(
+                        [(c["id"], c["status"])
+                         for c in docs["All"]["recipes"]["linux-raspberrypi"]["cves"]],
+                        [("CVE-2026-5", "Unpatched")])
+                    self.assertEqual(
+                        [c["id"] for c in docs["Unpatched"]["recipes"]["linux-raspberrypi"]["cves"]],
+                        ["CVE-2026-5"])
+                    doc = docs[other["status"]]
+                    self.assertNotIn("CVE-2026-5", [
+                        c["id"] for c in doc["recipes"].get("linux-raspberrypi", {}).get("cves", [])])
+                    counts = doc["counts"]
+                    self.assertEqual((counts["cves"], counts["unpatched_cves"],
+                                      counts["patched_cves"], counts["ignored_cves"]),
+                                     (0, 1, 0, 0))
+
     def test_a_rescan_from_the_report_files_them_the_same_way(self):
         anchor = round_trip(self.build()[0], self.root)
         rescan = self.tree.manifest("rescan", [
@@ -391,6 +453,20 @@ class NoCveRecordTests(unittest.TestCase):
             entry("twice", "1.0", issue("CVE-2026-4")),
             # "acl" has no entry at all.
         ]
+
+    def test_an_issue_without_a_string_id_costs_its_entry(self):
+        # Two entries' CVEs are merged on the id, so one that is not a string
+        # would otherwise abort the whole report.
+        for bad in ([], {}, None, "", 7):
+            for status in ("All", "Patched"):
+                with self.subTest(id=bad, status=status):
+                    doc, stats, _ = self.build([
+                        entry("zlib", "1.0", issue("CVE-2026-1")),
+                        entry("dbus", "1.0", issue("CVE-2026-2"), dict(issue("x"), id=bad)),
+                    ], status=status)
+                    self.assertEqual(stats.entries_unreadable, 1)
+                    self.assertIn("dbus", doc["unscanned_recipes"])
+                    self.assertEqual("zlib" in doc["recipes"], status == "All")
 
     def test_the_list_is_what_the_scanner_could_not_match(self):
         doc, stats, _ = self.build(self.entries())
