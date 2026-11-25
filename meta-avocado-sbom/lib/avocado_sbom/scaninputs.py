@@ -57,7 +57,8 @@ def manifest_recipes(manifests):
     """Recipe names the manifests carry an entry for, skipping what
     report.read_cve_data skips: a manifest that does not parse or whose
     "package" is not a list of objects, and an entry without a non-empty
-    string name and a string version. The report counts those already."""
+    string name, a string version and an "issue" list of objects with a
+    non-empty string id. The report counts those already."""
     names = set()
     for path in manifests:
         try:
@@ -71,8 +72,12 @@ def manifest_recipes(manifests):
             continue
         for entry in entries:
             name = entry.get("name")
+            issues = entry.get("issue")
             if (isinstance(name, str) and name
-                    and isinstance(entry.get("version", ""), str)):
+                    and isinstance(entry.get("version", ""), str)
+                    and isinstance(issues, list)
+                    and all(isinstance(i, dict) and isinstance(i.get("id"), str)
+                            and i["id"] for i in issues)):
                 names.add(name)
     return names
 

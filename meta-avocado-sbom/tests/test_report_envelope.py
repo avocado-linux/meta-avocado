@@ -29,6 +29,8 @@ REQUIRED = {
     "recipes",
     "packages",
     "unscanned_recipes",
+    "no_cve_record_recipes",
+    "alt_packages",
     "recipe_versions",
     "machine",
 }
@@ -38,6 +40,8 @@ REQUIRED_COUNTS = {
     "cve_files", "stale_dropped", "unscanned_recipes", "cve_files_unreadable",
     "entries_unreadable", "pkgdata_unreadable", "package_collisions",
     "unpatched_cves", "ignored_cves", "patched_cves", "unknown_status_cves",
+    "no_cve_record_recipes", "alt_recipes", "alt_cves", "unscanned_versions",
+    "no_cve_record_versions",
 }
 
 
