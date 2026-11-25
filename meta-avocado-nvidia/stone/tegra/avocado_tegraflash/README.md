@@ -46,6 +46,27 @@ Run the same command again with sudo, keeping the environment and PATH:
 - `force-policy-table`: `AVOCADO_PROVISION_FORCE` follows one decision table shared with the shell library's `confirm-vectors.tsv`: `1` skips the prompt, `0` retypes on a terminal and refuses without one, unset or empty retypes on a terminal and proceeds with a logged note without one, and any other value is refused naming the variable and value, where the legacy script has no confirmation.
 - `erase-flags-boolean`: `ERASE_NVME`, `ERASE_EMMC` and `ERASE_ONLY` accept `1` or `true` as on and unset, empty, `0` or `false` as off, with `true` and `false` in any case, and any other value is refused before staging with an error that gives the variable and the value, where the legacy script treats only exactly `1` as on and every other value, `true` included, as off. The manifests declare these fields boolean and the Desktop sends `true` or `false`.
 - `carrier-unflashed-tree-refused`: the engine refuses, naming the files and `CARRIER_ENV_DTBFILE`, when the carrier slot ships a P3701 kernel tree other than the selected `DTBFILE` without shipping the selected one, or pins `CHECK_BOARDSKU` to a SKU other than the selected tree's without redirecting `DTBFILE`, where the legacy script copies the tree and flashes the selected one, so the carrier's tree is silently skipped.
+- `boot-overlay-list-unreadable-refused`: the engine refuses, naming the file, line and variable, a `BOOTCONTROL_OVERLAYS`, `PLUGIN_MANAGER_OVERLAYS` or `OVERLAY_DTB_FILE` assignment in `flashvars` that it cannot read exactly, before any board contact, where the legacy script never reads these assignments.
+- `devkit-camera-fragments-stripped`: with a carrier device tree in use and no carrier `PLUGIN_MANAGER_OVERLAYS`, the engine removes the devkit camera fragments from the work directory's dynamic overlay, drops the camera-module overlays from the list and warns that integrator-set properties are reset, where the legacy script flashes them unchanged.
+- `modified-boot-overlay-refused`: the engine refuses when a replay failure names an overlay whose bytes the camera policy rewrote (the stripped dynamic overlay), or when a kept fragment references a node inside a removed camera fragment, where the legacy script has no replay and flashes whatever the overlay holds. A failure in an overlay the policy left untouched only warns.
+
+## Boot overlay stage
+
+UEFI applies the overlays named by `BOOTCONTROL_OVERLAYS`, `PLUGIN_MANAGER_OVERLAYS` and `OVERLAY_DTB_FILE` at every boot, on top of the tree the flash writes. The stage runs after the images are staged and before any board contact, and also under `--prepare-only`, so a refusal never costs a flash attempt. It works on the work directory only; the BSP and carrier directories are never edited.
+
+It prints the three lists as the flash will see them (with the carrier's `PLUGIN_MANAGER_OVERLAYS` rewrite applied), then the camera policy, then the replay result, and ends with one line starting `Boot overlays at flash:`. That line is printed again just before the recovery wait, because the stage output scrolls away during the boot image repack. A BSP without `flashvars` prints the lists as unknown and skips the rest.
+
+The camera policy runs when a carrier device tree is in use and the carrier sets no `PLUGIN_MANAGER_OVERLAYS` of its own. It removes the devkit camera fragments from the work directory's dynamic overlay, drops the camera-module overlays from the list, and prints one `devkit camera fragments:` line per removed fragment and dropped overlay, or the reason nothing was changed.
+
+The replay applies the overlay chain to the flashed tree with `fdtoverlay` and compares the result with the stock tree. It prints a `WARNING:` line for each integrator-set property an overlay changes, with the node, the property and the value before and after, and a `WARNING:` line for each overlay that fails to apply. It is skipped with a printed reason when `DTBFILE` is unset or the flashed tree is absent.
+
+The engine refuses, before any board contact, in three cases:
+
+- a list assignment it cannot read exactly, naming the file, line and variable;
+- a replay failure that names an overlay whose bytes the camera policy rewrote (the stripped dynamic overlay);
+- a kept fragment that references a node inside a removed camera fragment.
+
+A failure in an overlay the policy left untouched, including one that only lost its list entry, is a warning and the run continues.
 
 ## Staged env file
 
