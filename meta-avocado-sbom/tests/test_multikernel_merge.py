@@ -162,6 +162,24 @@ class MergeListTests(unittest.TestCase):
              "%s/nv-kernel-module-nvidia-%s-36.5.2-r0.3.%s.rpm" % (ARCH, L4T, ARCH)),
         ])
 
+    def test_a_feed_package_without_its_rpm_fails_naming_its_recipe(self):
+        # pkgdata at a release whose RPM was never written: a report run that
+        # rebuilt the recipe's packaging without do_package_write_rpm.
+        self.feed_trees()
+        self.rpm(self.feed, "avocado-img-bootfiles", "2024.1", "r0.1")
+        self.pkgdata("tmp", "avocado-img-bootfiles", {"avocado-img-bootfiles": ("2024.1", "r0.2")})
+        self.merge()
+        with self.assertRaises(Fatal) as caught:
+            self.feed_rpm_manifest()
+        self.assertIn("pkgdata names a release of 1 package(s) whose RPM is not under %s"
+                      % self.feed, str(caught.exception))
+        self.assertIn("Recipes: avocado-img-bootfiles.", str(caught.exception))
+        self.assertIn("AVOCADO_FEED_REPACKAGE", str(caught.exception))
+        # Written, it is listed.
+        self.rpm(self.feed, "avocado-img-bootfiles", "2024.1", "r0.2")
+        self.assertIn(("avocado-img-bootfiles", "r0.2"),
+                      [(p["name"], p["release"]) for p in self.feed_rpm_manifest()["packages"]])
+
     def test_the_feed_scope_manifest_needs_the_merge_list(self):
         self.feed_trees()
         with self.assertRaises(Fatal) as caught:
