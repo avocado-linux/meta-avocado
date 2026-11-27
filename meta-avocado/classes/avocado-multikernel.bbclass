@@ -23,16 +23,14 @@
 #      It lists the RPMs it published in
 #      ${DEPLOY_DIR}/avocado-multikernel/<mc>-rpms.txt, which avocado-cve-report's
 #      RPM manifest reads so it names exactly what the feed serves.
-#   3. Each alt-mc recipe's evidence — its cve-check results under
-#      CVE_CHECK_DIR, its SPDX documents under DEPLOY_DIR_SPDX — into a <mc>/
-#      subdirectory of each. Both mcs write the same recipe's results under one
-#      filename (linux-raspberrypi_cve.json), so no additive copy keeps both,
-#      and a subdirectory is a path no task installs — which is what keeps
-#      do_create_spdx's "files already exist" shared-area guard out of it.
+#   3. Each alt-mc recipe's SPDX documents go into a <mc>/ subdirectory of
+#      DEPLOY_DIR_SPDX. The subdirectory preserves both documents when the
+#      mcs write the same filename and keeps the copies clear of
+#      do_create_spdx's "files already exist" shared-area guard.
 #      avocado-cve-report does not read these copies: at feed scope it reads
-#      the alt mc's documents and package data in tmp-<mc>, and reports the
-#      second kernel as alt_versions of the recipe when the default mc built
-#      that recipe too (the Pi's 6.6), as its own recipe otherwise (Jetson L4T).
+#      the alt mc's documents and package data in tmp-<mc>, and reports each
+#      alternate build as its own "<mc>:<recipe>" entry (the Pi's
+#      raspberrypi-6_6:linux-raspberrypi, Jetson's jetson-l4t:linux-jammy-nvidia-tegra).
 
 python () {
     pairs = (d.getVar('AVOCADO_MULTIKERNEL_MC_RECIPES') or '').split()
@@ -80,14 +78,14 @@ do_multikernel_merge() {
         mc="${pair%%:*}"
         base="${TOPDIR}/tmp-${mc}/deploy"
 
-        # Both evidence trees are under ${DEPLOY_DIR}, and the alt mc's copy is
-        # the same path with its own tmp tree in front, so each source is
-        # derived by swapping that prefix. Unset or outside ${DEPLOY_DIR} - no
-        # cve-check, no create-spdx, a relocated tree - is skipped.
+        # The SPDX tree is under ${DEPLOY_DIR}, and the alt mc's copy is the
+        # same path with its own tmp tree in front, so the source is derived by
+        # swapping that prefix. Unset or outside ${DEPLOY_DIR} - no
+        # create-spdx, a relocated tree - is skipped.
         #
         # What to copy is decided from the alt mc's own output alone, like the
-        # RPM filter below, since the default tree may only have evidence for
-        # its own kernel.
+        # RPM filter below, since the default tree may have SPDX documents
+        # for its own kernel only.
         #
         # Read into shell variables first: bitbake expands a bare ${VAR} in a
         # shell function, but leaves ${VAR#...} alone - its expansion regexp
@@ -95,19 +93,7 @@ do_multikernel_merge() {
         # stripping the prefix off the bitbake form yields "" every time.
         recipe="${pair#*:}"
         deploy_dir="${DEPLOY_DIR}"
-        cve_dir="${CVE_CHECK_DIR}"
         spdx_dir="${DEPLOY_DIR_SPDX}"
-
-        cve_rel="${cve_dir#$deploy_dir/}"
-        if [ -n "${cve_dir}" ] && [ "${cve_rel}" != "${cve_dir}" ]; then
-            for suffix in "" _cve.json _backports.json _optout.json; do
-                src="${base}/${cve_rel}/${recipe}${suffix}"
-                [ -f "${src}" ] || continue
-                bbnote "avocado-multikernel: merging alt-mc ${mc} ${recipe}${suffix} into ${cve_dir}/${mc}"
-                mkdir -p "${cve_dir}/${mc}"
-                cp -a "${src}" "${cve_dir}/${mc}/${recipe}${suffix}"
-            done
-        fi
 
         spdx_rel="${spdx_dir#$deploy_dir/}"
         spdx_src="${base}/${spdx_rel}"
