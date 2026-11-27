@@ -4,9 +4,8 @@
 # one file because CVE_VERSION and the SRCREV it was derived from must not drift
 # apart, and a per-append copy is exactly how they would.
 #
-# meta-tegra sets no CVE_PRODUCT, so cve-check falls back to ${BPN} and the
-# firmware that owns the whole early boot scans clean on every Jetson. NVD files
-# edk2 under two spellings.
+# meta-tegra names the product tianocore:edk2 only; NVD also files edk2 as
+# tianocore:edk_ii, so list both.
 CVE_PRODUCT = "tianocore:edk2 tianocore:edk_ii"
 
 # PV is the L4T release, which shares no scheme with the YYYYMM edk2-stable
