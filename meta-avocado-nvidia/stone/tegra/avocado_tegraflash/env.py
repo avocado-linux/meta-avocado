@@ -30,6 +30,25 @@ def dry_run_requested(environ: Mapping[str, str]) -> bool:
     return raw == "1"
 
 
+_FLAG_TRUE = ("1", "true")
+_FLAG_FALSE = ("", "0", "false")
+
+
+def _flag(environ: Mapping[str, str], name: str) -> bool:
+    """A boolean manifest field: 1 or true is on; unset, empty, 0 or false is off.
+
+    true and false match in any case, as the manifests declare these fields
+    boolean and the Desktop sends them as true or false. Any other value is
+    refused, so a typo cannot quietly skip an erase.
+    """
+    raw = environ.get(name, "")
+    if raw.lower() in _FLAG_TRUE:
+        return True
+    if raw.lower() in _FLAG_FALSE:
+        return False
+    raise EngineError(f"{name} must be 1, true, 0, false or unset (true and false in any case), not {raw!r}")
+
+
 @dataclass(frozen=True)
 class Config:
     manifest: str
@@ -99,6 +118,10 @@ def from_environ(environ: Mapping[str, str]) -> Config:
 
     dry_run_requested(environ)
 
+    erase_nvme = _flag(environ, "ERASE_NVME")
+    erase_emmc = _flag(environ, "ERASE_EMMC")
+    erase_only = _flag(environ, "ERASE_ONLY")
+
     def opt(name: str, default: str = "") -> str:
         return environ.get(name) or default
 
@@ -119,9 +142,9 @@ def from_environ(environ: Mapping[str, str]) -> Config:
         boardctl_serial=opt("BOARDCTL_SERIAL"),
         pythonwarnings=opt("PYTHONWARNINGS", DEFAULT_PYTHONWARNINGS),
         home=opt("HOME", "/root"),
-        erase_nvme=environ.get("ERASE_NVME") == "1",
-        erase_emmc=environ.get("ERASE_EMMC") == "1",
-        erase_only=environ.get("ERASE_ONLY") == "1",
+        erase_nvme=erase_nvme,
+        erase_emmc=erase_emmc,
+        erase_only=erase_only,
         force=force,
         nvme_pci=opt("AVOCADO_PROVISION_NVME_PCI"),
         rcm_id=rcm_id or "",

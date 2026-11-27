@@ -44,6 +44,7 @@ Run the same command again with sudo, keeping the environment and PATH:
 - `fwup-task-refused`: the engine refuses, naming `AVOCADO_PROVISION_FWUP_TASK` and its value, when it is set to anything but `complete`, before staging, where the legacy script has no firmware update task and always flashes a full image.
 - `boot-tools-from-tools-dir`: the engine starts `avocado-tegra-bootimg` and `mkbootimg` by absolute path from the tools directory the manifest names and never consults `PATH`, so a same-named program earlier on `PATH` cannot stand in for a helper that runs as root, where the legacy script looks them up through `PATH`.
 - `force-policy-table`: `AVOCADO_PROVISION_FORCE` follows one decision table shared with the shell library's `confirm-vectors.tsv`: `1` skips the prompt, `0` retypes on a terminal and refuses without one, unset or empty retypes on a terminal and proceeds with a logged note without one, and any other value is refused naming the variable and value, where the legacy script has no confirmation.
+- `erase-flags-boolean`: `ERASE_NVME`, `ERASE_EMMC` and `ERASE_ONLY` accept `1` or `true` as on and unset, empty, `0` or `false` as off, with `true` and `false` in any case, and any other value is refused before staging with an error that gives the variable and the value, where the legacy script treats only exactly `1` as on and every other value, `true` included, as off. The manifests declare these fields boolean and the Desktop sends `true` or `false`.
 
 ## Staged env file
 

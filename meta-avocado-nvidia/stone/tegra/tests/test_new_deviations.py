@@ -162,3 +162,28 @@ def _find_key(node, key):
             if found is not None:
                 return found
     return None
+
+
+@pytest.mark.deviation("erase-flags-boolean")
+@pytest.mark.parametrize(
+    "value,argv",
+    [
+        ("true", ["./initrd-flash", "--erase-emmc"]),
+        ("TRUE", ["./initrd-flash", "--erase-emmc"]),
+        ("1", ["./initrd-flash", "--erase-emmc"]),
+        ("false", ["./initrd-flash"]),
+        ("0", ["./initrd-flash"]),
+    ],
+)
+def test_erase_emmc_true_or_one_adds_the_flag_and_false_or_zero_does_not(tmp_path, capsys, value, argv):
+    rig = make_rig(tmp_path, profile="tegraflash-emmc", env={"ERASE_EMMC": value})
+    rc, _, _ = rig.go(main, capsys)
+    assert (rc, rig.runner.named("initrd-flash")[0].argv) == (0, argv)
+
+
+@pytest.mark.deviation("erase-flags-boolean")
+@pytest.mark.parametrize("name", ["ERASE_NVME", "ERASE_EMMC", "ERASE_ONLY"])
+def test_another_erase_value_is_refused_before_staging(tmp_path, capsys, name):
+    rig = make_rig(tmp_path, env={name: "yes"})
+    rc, _, err = rig.go(main, capsys)
+    assert (rc != 0, name in err, "'yes'" in err, rig.work.exists(), rig.runner.calls) == (True, True, True, False, [])
