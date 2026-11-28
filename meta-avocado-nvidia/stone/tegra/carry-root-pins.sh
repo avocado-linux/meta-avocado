@@ -19,9 +19,9 @@
 # test-ota-carry-root-pins.sh checks the manifests carry this exact text.
 #
 # $1 is the slot the update wrote, as nvbootctrl numbers it: 0 = A_kernel,
-# 1 = B_kernel. Only sh, dd, tr, wc and readlink, and dd only with if=, of=,
-# bs=, count=, skip= and seek=: the Jetson rootfs runs a busybox dd built
-# without conv=, so conv=notrunc fails there.
+# 1 = B_kernel. Only sh, cat, dd, sed -E, tr, wc and readlink, and dd only
+# with if=, of=, bs=, count=, skip= and seek=: the Jetson rootfs runs a
+# busybox dd built without conv=, so conv=notrunc fails there.
 set -euf
 
 case "${1:-}" in
@@ -50,22 +50,42 @@ if [ -z "$pin_a" ] || [ -z "$pin_b" ]; then
   exit 0
 fi
 
-# The disk the pins name is the one this system booted its rootfs from, and
-# the one avocadoctl just wrote $kpart on. udev keeps PARTUUIDs lower-cased.
-disk_of() {
+# The pins must name the install this system is running: avocadoctl wrote
+# $kpart on the disk behind /, so that is the disk to patch. udev keeps
+# PARTUUIDs lower-cased.
+part_of() {
   link=/dev/disk/by-partuuid/$(echo "$1" | tr 'A-F' 'a-f')
   [ -e "$link" ] || return 0
   part=$(readlink -f "$link")
-  sys=$(readlink -f "/sys/class/block/${part##*/}")
+  echo "${part##*/}"
+}
+disk_of() {
+  sys=$(readlink -f "/sys/class/block/$1")
   sys=${sys%/*}
   echo "${sys##*/}"
 }
-disk=$(disk_of "$pin_a")
-if [ -z "$disk" ] || [ "$(disk_of "$pin_b")" != "$disk" ]; then
-  # The pins name partitions that are gone, or not on one disk: the initrd
-  # booted by fallback, so they no longer describe this install. Carrying them
-  # would only make the next boot take the same fallback.
-  echo "carry-root-pins: WARNING: the pinned rootfs PARTUUIDs are not both on one disk here;"
+# The device behind /, as major:minor: the last mount on / in mountinfo.
+rootmm=""
+while read -r _ _ mm _ mp _; do
+  [ "$mp" != / ] || rootmm=$mm
+done </proc/self/mountinfo
+part_a=$(part_of "$pin_a")
+part_b=$(part_of "$pin_b")
+disk=""
+if [ -n "$part_a" ] && [ -n "$part_b" ]; then
+  disk=$(disk_of "$part_a")
+  [ "$(disk_of "$part_b")" = "$disk" ] || disk=""
+fi
+running=""
+for p in $part_a $part_b; do
+  [ "$(cat "/sys/class/block/$p/dev")" != "$rootmm" ] || running=yes
+done
+if [ -z "$disk" ] || [ -z "$running" ]; then
+  # The pins name partitions that are gone, not on one disk, or not the one
+  # / runs from: the initrd booted by fallback, and the pins describe some
+  # other install. Patching that disk would leave this update unpinned and
+  # rewrite the other install's kernel.
+  echo "carry-root-pins: WARNING: the pinned rootfs PARTUUIDs do not name the running install;"
   echo "carry-root-pins:          $kpart left as built. Re-provision to restore the pins."
   exit 0
 fi
@@ -97,14 +117,9 @@ magic=$(dd if="$dev" bs=8 count=1 2>/dev/null)
   exit 1
 }
 old=$(dd if="$dev" bs=64 skip=1 count=8 2>/dev/null | tr -d '\000')
-new=""
-# shellcheck disable=SC2086
-for w in $old; do
-  case "$w" in
-    avocado.root_partuuid=* | avocado.root_partuuid_b=*) ;;
-    *) new="${new:+$new }$w" ;;
-  esac
-done
+# Drop only whole pin words and keep every other byte, so quoted values with
+# repeated spaces survive as the build wrote them.
+new=$(printf '%s' "$old" | sed -E 's/(^| )avocado\.root_partuuid(_b)?=[^ ]*//g')
 new="${new:+$new }avocado.root_partuuid=$pin_a avocado.root_partuuid_b=$pin_b"
 len=$(printf '%s' "$new" | wc -c)
 [ "$len" -le 511 ] || {
