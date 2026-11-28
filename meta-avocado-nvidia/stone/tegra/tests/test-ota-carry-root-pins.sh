@@ -256,6 +256,16 @@ else
   fail "quoted whitespace: rc=$rc header='$(header_cmdline "$work/root/dev/nvme0n1p4")'"
 fi
 
+# Pin-like text inside a quoted value is part of that value, not a pin.
+fresh "$PINS"
+bootimg "$work/root/dev/nvme0n1p4" 'init.msg="keep avocado.root_partuuid=example" quiet avocado.root_partuuid_b=OLD-B'
+run 1
+if [ "$rc" -eq 0 ] && [ "$(header_cmdline "$work/root/dev/nvme0n1p4")" = "init.msg=\"keep avocado.root_partuuid=example\" quiet $PINS" ]; then
+  pass "pin-like text inside quotes is kept"
+else
+  fail "quoted pin-like text: rc=$rc header='$(header_cmdline "$work/root/dev/nvme0n1p4")'"
+fi
+
 # The initrd booted the SD by fallback, and the pinned NVMe enumerated later:
 # the pins resolve, but they do not name the running install. Skip, and
 # touch neither disk.
