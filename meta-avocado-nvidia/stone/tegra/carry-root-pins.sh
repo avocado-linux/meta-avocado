@@ -19,9 +19,9 @@
 # test-ota-carry-root-pins.sh checks the manifests carry this exact text.
 #
 # $1 is the slot the update wrote, as nvbootctrl numbers it: 0 = A_kernel,
-# 1 = B_kernel. Only sh, cat, dd, sed -E, tr, wc and readlink, and dd only
-# with if=, of=, bs=, count=, skip= and seek=: the Jetson rootfs runs a
-# busybox dd built without conv=, so conv=notrunc fails there.
+# 1 = B_kernel. Only sh, cat, dd, tr, wc and readlink, and dd only with
+# if=, of=, bs=, count=, skip= and seek=: the Jetson rootfs runs a busybox
+# dd built without conv=, so conv=notrunc fails there.
 set -euf
 
 case "${1:-}" in
@@ -117,10 +117,42 @@ magic=$(dd if="$dev" bs=8 count=1 2>/dev/null)
   exit 1
 }
 old=$(dd if="$dev" bs=64 skip=1 count=8 2>/dev/null | tr -d '\000')
-# Drop only whole pin words and keep every other byte, so quoted values with
-# repeated spaces survive as the build wrote them.
-new=$(printf '%s' "$old" | sed -E 's/(^| )avocado\.root_partuuid(_b)?=[^ ]*//g')
-new="${new:+$new }avocado.root_partuuid=$pin_a avocado.root_partuuid_b=$pin_b"
+# Drop only whole pin words outside double quotes, as the kernel parses them,
+# and keep every other byte: a quoted value keeps its repeated spaces and any
+# pin-like text inside it. Split on single spaces so an empty field (one of
+# several spaces in a row) survives; each word keeps the space after it.
+rest=$old
+new=""
+inq=0
+while [ -n "$rest" ]; do
+  case "$rest" in
+    *" "*)
+      w=${rest%%" "*}
+      rest=${rest#*" "}
+      sep=" "
+      ;;
+    *)
+      w=$rest
+      rest=""
+      sep=""
+      ;;
+  esac
+  drop=""
+  if [ "$inq" = 0 ]; then
+    case "$w" in
+      avocado.root_partuuid=* | avocado.root_partuuid_b=*) drop=yes ;;
+    esac
+  fi
+  # An odd number of quotes in the word opens or closes a quoted value.
+  q=$(printf '%s' "$w" | tr -cd '"')
+  [ $((${#q} % 2)) = 0 ] || inq=$((1 - inq))
+  [ -n "$drop" ] || new="$new$w$sep"
+done
+pins="avocado.root_partuuid=$pin_a avocado.root_partuuid_b=$pin_b"
+case "$new" in
+  "" | *" ") new="$new$pins" ;;
+  *) new="$new $pins" ;;
+esac
 len=$(printf '%s' "$new" | wc -c)
 [ "$len" -le 511 ] || {
   echo "carry-root-pins: the pinned command line is $len bytes; boot.img holds 511." >&2
