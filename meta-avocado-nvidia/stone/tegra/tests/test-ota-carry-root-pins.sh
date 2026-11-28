@@ -93,11 +93,11 @@ pb=$(echo "$PB" | tr 'A-F' 'a-f')
 BSP_CMDLINE="root=/dev/mmcblk0p1 rw rootwait rootfstype=ext4 mminit_loglevel=4 console=ttyTCU0,115200 firmware_class.path=/etc/firmware fbcon=map:0 nospectre_bhb"
 
 # Point the script's fixed paths into the scratch tree.
-sed -e "s,/proc/cmdline,$work/root/proc/cmdline,g" \
+sed -e "s,/proc/,$work/root/proc/,g" \
   -e "s,/sys/class/block,$work/root/sys/class/block,g" \
   -e "s,/dev/,$work/root/dev/,g" \
   "$work/body.sh" >"$work/carry"
-for want in "$work/root/proc/cmdline" "$work/root/sys/class/block" "$work/root/dev/disk/by-partuuid"; do
+for want in "$work/root/proc/cmdline" "$work/root/proc/self/mountinfo" "$work/root/sys/class/block" "$work/root/dev/disk/by-partuuid"; do
   grep -qF "$want" "$work/carry" || {
     fail "rewrite did not land: $want"
     exit 1
@@ -148,21 +148,24 @@ outside_cmdline() {
 
 # part <disk> <n> <PARTNAME> <partuuid> <controller>
 part() {
-  local disk=$1 n=$2 name=$3 uuid=$4 ctrl=$5 p
+  local disk=$1 n=$2 name=$3 uuid=$4 ctrl=$5 p major
   case "$disk" in
-    nvme* | mmcblk*) p=${disk}p$n ;;
-    *) p=$disk$n ;;
+    nvme*) p=${disk}p$n major=259 ;;
+    mmcblk*) p=${disk}p$n major=179 ;;
+    *) p=$disk$n major=8 ;;
   esac
   local sys="$work/root/sys/devices/platform/bus@0/$ctrl/block/$disk/$p"
   mkdir -p "$sys" "$work/root/dev/disk/by-partuuid"
-  printf 'MAJOR=259\nMINOR=%s\nDEVNAME=%s\nDEVTYPE=partition\nPARTN=%s\nPARTNAME=%s\n' "$n" "$p" "$n" "$name" >"$sys/uevent"
+  printf 'MAJOR=%s\nMINOR=%s\nDEVNAME=%s\nDEVTYPE=partition\nPARTN=%s\nPARTNAME=%s\n' "$major" "$n" "$p" "$n" "$name" >"$sys/uevent"
+  echo "$major:$n" >"$sys/dev"
   ln -sfn "$sys" "$work/root/sys/class/block/$p"
   : >"$work/root/dev/$p"
   [ -z "$uuid" ] || ln -sfn "$work/root/dev/$p" "$work/root/dev/disk/by-partuuid/$uuid"
 }
 
 # Two disks provisioned from the same build: every label twice. The NVMe has
-# the pinned PARTUUIDs; the SD card its own.
+# the pinned PARTUUIDs; the SD card its own. / runs from ROOT_MM (default the
+# NVMe's APP, 259:1), the way /proc/self/mountinfo reports it.
 fresh() {
   rm -rf "$work/root"
   mkdir -p "$work/root/proc" "$work/root/sys/class/block" "$work/root/dev"
@@ -185,6 +188,12 @@ fresh() {
     bootimg "$work/root/dev/$k" "$BSP_CMDLINE"
   done
   echo "${1-}" >"$work/root/proc/cmdline"
+  mkdir -p "$work/root/proc/self"
+  printf '%s\n' \
+    "20 1 ${ROOT_MM:-259:1} / / ro,relatime shared:1 - erofs /dev/root ro" \
+    "21 20 0:20 / /proc rw,nosuid shared:2 - proc proc rw" \
+    "22 20 259:16 / /var rw,relatime shared:3 - btrfs /dev/nvme0n1p16 rw" \
+    >"$work/root/proc/self/mountinfo"
 }
 
 # As avocadoctl runs it: sh -c <text> carry-root-pins <slot>.
@@ -235,6 +244,40 @@ if [ "$rc" -eq 0 ] && [ "$(header_cmdline "$work/root/dev/nvme0n1p4")" = "$BSP_C
   pass "stale pins in the new boot.img are replaced"
 else
   fail "stale pins: rc=$rc header='$(header_cmdline "$work/root/dev/nvme0n1p4")'"
+fi
+
+# Quoted values keep their bytes: only the pin words are replaced.
+fresh "$PINS"
+bootimg "$work/root/dev/nvme0n1p4" 'console=ttyTCU0 init.msg="two  spaces" avocado.root_partuuid=OLD-A quiet'
+run 1
+if [ "$rc" -eq 0 ] && [ "$(header_cmdline "$work/root/dev/nvme0n1p4")" = "console=ttyTCU0 init.msg=\"two  spaces\" quiet $PINS" ]; then
+  pass "text other than the pins keeps its whitespace"
+else
+  fail "quoted whitespace: rc=$rc header='$(header_cmdline "$work/root/dev/nvme0n1p4")'"
+fi
+
+# The initrd booted the SD by fallback, and the pinned NVMe enumerated later:
+# the pins resolve, but they do not name the running install. Skip, and
+# touch neither disk.
+ROOT_MM=179:2 fresh "$BSP_CMDLINE $PINS"
+nv_before=$(sha256sum <"$work/root/dev/nvme0n1p4")
+sd_before=$(sha256sum <"$work/root/dev/mmcblk0p4")
+run 1
+if [ "$rc" -eq 0 ] && [ "$(sha256sum <"$work/root/dev/nvme0n1p4")" = "$nv_before" ] \
+  && [ "$(sha256sum <"$work/root/dev/mmcblk0p4")" = "$sd_before" ] \
+  && echo "$out" | grep -q "do not name the running install"; then
+  pass "pins that name another disk than / are not carried"
+else
+  fail "fallback root: rc=$rc: $out"
+fi
+
+# Running from slot B: / on APP_b still names the pinned install.
+ROOT_MM=259:2 fresh "$BSP_CMDLINE $PINS"
+run 0
+if [ "$rc" -eq 0 ] && [ "$(header_cmdline "$work/root/dev/nvme0n1p3")" = "$BSP_CMDLINE $PINS" ]; then
+  pass "running from APP_b, A_kernel gets the pins"
+else
+  fail "slot B root: rc=$rc: $out"
 fi
 
 # No pins on the running command line: nothing to carry, and not an error.
