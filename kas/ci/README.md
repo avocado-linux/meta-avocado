@@ -1,29 +1,12 @@
-# CI kas overlays
-
-## Feed builds: `feed.yml`
-
-`feed.yml` is what a published feed is built with: `kas/feature/complete.yml`,
-`kas/feature/sbom.yml` and `mirrors.yml`. The build farm appends it to the
-machine config, so what a feed ships is decided on this branch:
-
-```bash
-kas build kas/machine/<machine>.yml:kas/ci/feed.yml --target TARGET
-```
-
-A layer repo that includes meta-avocado needs nothing for this. When its
-checkout has no `kas/ci/feed.yml`, the farm writes one there that includes
-meta-avocado's (`includes: - repo: meta-avocado file: kas/ci/feed.yml`); a
-layer that wants a different feed ships its own file at that path.
-
-## Mirrors: `mirrors.yml`
+# CI Mirror Configuration
 
 This directory contains KAS overlay configurations for CI builds that avoid locking issues when building in parallel on the same machine.
 
-### Problem
+## Problem
 
 When multiple CI jobs run in parallel on the same build machine, they compete for access to shared `DL_DIR` and `SSTATE_DIR` directories, causing locking conflicts and build failures.
 
-### Solution
+## Solution
 
 The `mirrors.yml` overlay configuration:
 
@@ -31,9 +14,9 @@ The `mirrors.yml` overlay configuration:
 2. **Leverages shared cache**: Reads from shared mirror locations populated by regular builds
 3. **Prevents conflicts**: No shared write access between parallel builds
 
-### Usage
+## Usage
 
-#### In CI Workflows
+### In CI Workflows
 
 Use the overlay syntax to apply CI configuration to any machine:
 
@@ -46,7 +29,7 @@ Example:
 kas build distro/kas/machine/qemux86-64.yml:distro/kas/ci/mirrors.yml --target avocado-distro
 ```
 
-#### Environment Variables
+### Environment Variables
 
 Configure mirror locations via environment variables:
 
@@ -54,7 +37,7 @@ Configure mirror locations via environment variables:
 - `SSTATE_MIRRORS`: Location of shared sstate cache (default: `file:///avocado/sstate/PATH;downloadfilename=PATH`)
 - `CI_MIRROR_ONLY`: Set to `1` to only use mirrors, no upstream fetching
 
-#### Local Development
+### Local Development
 
 Regular builds continue to use shared directories for priming:
 
@@ -66,7 +49,7 @@ kas build machine.yml --target TARGET
 kas build machine.yml:ci/mirrors.yml --target TARGET
 ```
 
-### Cache Priming
+## Cache Priming
 
 To populate the shared cache for CI builds:
 
@@ -74,7 +57,7 @@ To populate the shared cache for CI builds:
 2. CI builds will read from these locations via mirrors
 3. This provides the benefits of shared caching without locking conflicts
 
-### Benefits
+## Benefits
 
 - ✅ No duplicate machine configurations to maintain
 - ✅ Parallel CI builds don't conflict
@@ -86,3 +69,23 @@ To populate the shared cache for CI builds:
 
 
 
+## Feed builds: `feed.yml`
+
+`feed.yml` is what a published feed is built with: `kas/feature/complete.yml`,
+`kas/feature/sbom.yml` and `mirrors.yml`. The build farm appends it to the
+machine config:
+
+```bash
+kas build kas/machine/<machine>.yml:kas/ci/feed.yml --target TARGET
+```
+
+A layer repo that includes meta-avocado gets it through its own
+`kas/ci/feed.yml` (the farm writes one when the repo has none):
+
+```yaml
+header:
+  version: 16
+  includes:
+    - repo: meta-avocado
+      file: kas/ci/feed.yml
+```
