@@ -790,8 +790,8 @@ sign_binaries_t234() {
     "$here/$FLASH_HELPER" --no-flash --sign -u "$keyfile" -v "$sbk_keyfile" $instance_args \
     flash.xml.in $DTBFILE $EMC_BCT $ODMDATA $LNXFILE $ROOTFS_IMAGE || helper_status=$?
   if [ "$helper_status" -ne 0 ]; then
-    # Keep the helper's status: EXIT_BOARD_NOT_ANSWERING (a failed board-info
-    # read over RCM) is reported apart from a signing failure.
+    # Keep the helper's status: EXIT_BOARD_READ_FAILED (a failed read of the
+    # board over RCM) is reported apart from a signing failure.
     return "$helper_status"
   fi
   cp flashcmd.txt flash_signed.sh
@@ -835,21 +835,23 @@ report_rcm_boot_failure() {
   echo "ERR: RCM boot failed, the flash kernel did not start${err:+: $err}" >&2
 }
 
-# Status of tegra234-flash-helper.sh when a read over RCM (chip ID, fuses,
-# EEPROM) fails: its EXIT_BOARD_NOT_ANSWERING.
-EXIT_BOARD_NOT_ANSWERING=3
+# Status of tegra234-flash-helper.sh when reading the board over RCM (chip ID,
+# fuses, EEPROM) fails: its EXIT_BOARD_READ_FAILED.
+EXIT_BOARD_READ_FAILED=3
 
-# The signing step reads the board's fuses and EEPROM over RCM before it signs
-# anything, and tegraflash.py's own error goes only to the log. A board that
-# does not answer (a USB fault, or a board wedged in recovery) then looked
-# like a key or build problem. Name the cause and show the log's tail.
+# The signing step reads the board's chip ID, fuses and EEPROM over RCM before
+# it signs anything, and tegraflash.py's own error goes only to the log. A
+# board that did not answer (a USB fault, or a board wedged in recovery) then
+# looked like a key or build problem. Name the step that failed, show the
+# log's tail, and say what to do if that tail shows a USB or RCM error. The
+# read signs its applet too, so the cause itself is the log's to tell.
 # $1: status of sign_binaries_t234
 report_signing_failure() {
   {
-    if [ "$1" -eq "$EXIT_BOARD_NOT_ANSWERING" ]; then
-      echo "ERR: device not responding at $(date -Is): the board did not answer the"
-      echo "     board-info read over RCM. This is not a signing or key problem."
-      echo "     Power cycle the board, put it in recovery mode again and retry."
+    if [ "$1" -eq "$EXIT_BOARD_READ_FAILED" ]; then
+      echo "ERR: could not read the board over RCM (chip ID, fuses, EEPROM) at $(date -Is)."
+      echo "     If the log below shows a USB or RCM error, the board did not answer:"
+      echo "     power cycle it, put it in recovery mode again and retry."
     else
       echo "ERR: signing failed at $(date -Is)"
     fi
@@ -1347,8 +1349,8 @@ if [ "$CHIPID" = "0x23" ]; then
   sign_binaries_t234 2>&1 >>"$logfile" || sign_status=$?
   if [ "$sign_status" -ne 0 ]; then
     report_signing_failure "$sign_status"
-    [ "$sign_status" -eq "$EXIT_BOARD_NOT_ANSWERING" ] || exit 1
-    exit "$EXIT_BOARD_NOT_ANSWERING"
+    [ "$sign_status" -eq "$EXIT_BOARD_READ_FAILED" ] || exit 1
+    exit "$EXIT_BOARD_READ_FAILED"
   fi
   if [ -z "$PRESIGNED" ]; then
     # boardvars.sh is written by the flash helper at runtime.

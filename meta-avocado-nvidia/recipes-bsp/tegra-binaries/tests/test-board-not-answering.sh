@@ -76,7 +76,7 @@ rc=$?
 echo "initrd-flash.sh"
 
 script=$scripts/initrd-flash.sh
-eval "$(awk '/^EXIT_BOARD_NOT_ANSWERING=/' "$script")"
+eval "$(awk '/^EXIT_BOARD_READ_FAILED=/' "$script")"
 # report_signing_failure is new with the fix; without it the step fails on
 # an unknown command, which the checks below catch.
 for fn in sign_binaries_t234 report_signing_failure; do
@@ -120,9 +120,9 @@ run_step() {
 msg=$(run_step usb-error 2>&1)
 rc=$?
 [ $rc -eq 3 ] && ok "the signing step exits 3 when the board does not answer" || bad "step rc=$rc: $msg"
-echo "$msg" | grep -q 'ERR: device not responding' \
-  && echo "$msg" | grep -q 'Power cycle the board, put it in recovery mode again' \
-  && ok "it says the device is not responding and how to recover" || bad "step message: $msg"
+echo "$msg" | grep -q 'ERR: could not read the board over RCM' \
+  && echo "$msg" | grep -q 'power cycle it, put it in recovery mode again' \
+  && ok "it names the failed board read and how to recover" || bad "step message: $msg"
 ! echo "$msg" | grep -q 'signing failed' \
   && ok "it does not call it a signing failure" || bad "still 'signing failed': $msg"
 echo "$msg" | grep -q "| $usb_error" \
@@ -138,7 +138,7 @@ msg=$(
   eval "$step" 2>&1
 )
 rc=$?
-[ $rc -eq 1 ] && echo "$msg" | grep -q 'ERR: signing failed' && ! echo "$msg" | grep -q 'not responding' \
+[ $rc -eq 1 ] && echo "$msg" | grep -q 'ERR: signing failed' && ! echo "$msg" | grep -q 'could not read the board' \
   && ok "any other failure is still a signing failure, exit 1" || bad "other failure rc=$rc: $msg"
 
 echo
