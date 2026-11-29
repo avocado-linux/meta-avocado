@@ -1,0 +1,29 @@
+header:
+  version: 16
+
+# What a published feed is built with: every feature group, the SBOM, and the
+# CI mirrors. The build farm appends this one file to a machine config instead
+# of keeping its own per-branch list of fragments, so changing what a feed
+# ships is a change on this branch.
+#
+# From this repo:
+#   kas build kas/machine/<machine>.yml:kas/ci/feed.yml
+#
+# From a layer repo that pulls meta-avocado in as the repo `meta-avocado`,
+# a file in that repo (kas files on one command line must share a repo):
+#   header:
+#     version: 16
+#     includes:
+#       - repo: meta-avocado
+#         file: kas/ci/feed.yml
+#
+# The build farm writes that file into a layer repo's checkout when the repo
+# has none, so a layer needs nothing farm-specific; a layer that wants a
+# different feed ships its own kas/ci/feed.yml.
+  includes:
+    - repo: meta-avocado
+      file: kas/feature/complete.yml
+    - repo: meta-avocado
+      file: kas/feature/sbom.yml
+    - repo: meta-avocado
+      file: kas/ci/mirrors.yml

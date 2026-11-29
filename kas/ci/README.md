@@ -69,3 +69,23 @@ To populate the shared cache for CI builds:
 
 
 
+## Feed builds: `feed.yml`
+
+`feed.yml` is what a published feed is built with: `kas/feature/complete.yml`,
+`kas/feature/sbom.yml` and `mirrors.yml`. The build farm appends it to the
+machine config:
+
+```bash
+kas build kas/machine/<machine>.yml:kas/ci/feed.yml --target TARGET
+```
+
+A layer repo that includes meta-avocado gets it through its own
+`kas/ci/feed.yml` (the farm writes one when the repo has none):
+
+```yaml
+header:
+  version: 16
+  includes:
+    - repo: meta-avocado
+      file: kas/ci/feed.yml
+```
