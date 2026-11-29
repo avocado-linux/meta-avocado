@@ -263,6 +263,10 @@ fuselevel="fuselevel_production"
 # attributes
 cvm_bin=$(mktemp cvm.bin.XXXXX)
 
+# Exit status when a read over RCM (chip ID, fuses, EEPROM) fails: the board
+# did not answer, which is a USB or recovery-mode problem, not a signing one.
+# initrd-flash.sh tells the user to power cycle into recovery on this status.
+EXIT_BOARD_NOT_ANSWERING=3
 skipuid=""
 bootauth=""
 BR_CID=
@@ -277,7 +281,7 @@ if [ -z "$CHIPREV" ]; then
   chipid="$BR_CID"
   if [ -z "$chipid" ]; then
     echo "ERR: could not retrieve chip ID" >&2
-    exit 1
+    exit "$EXIT_BOARD_NOT_ANSWERING"
   fi
   if [ "${chipid:6:2}" = "23" ]; then
     if [ "$CHIPID" != "0x23" ]; then
@@ -368,12 +372,12 @@ if [ -z "$FAB" ] || [ -z "$BOARDID" ]; then
       --device_config "$DEVICE_CONFIG" --misc_config "$MISC_CONFIG" --bins "mb2_applet applet_t234.bin" \
       --cmd "readfuses fuse_t234.bin fuse_t234.xml; dump eeprom cvm ${cvm_bin}; dump try_custinfo ${custinfo_out}; reboot recovery"; then
       echo "ERR: could not retrieve EEPROM board information" >&2
-      exit 1
+      exit "$EXIT_BOARD_NOT_ANSWERING"
     fi
     # The chip_info.bin_bak file is created as a side effect of the above tegraflash.py invocation
     if [ ! -e chip_info.bin_bak ]; then
       echo "ERR: chip_info.bin_bak missing after dumping boardinfo" >&2
-      exit 1
+      exit "$EXIT_BOARD_NOT_ANSWERING"
     fi
     CHIP_SKU=$("$here"/chkbdinfo -C chip_info.bin_bak | tr -d '[:space:]')
     board_ramcode=$("$here"/chkbdinfo -R chip_info.bin_bak)

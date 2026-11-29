@@ -783,21 +783,24 @@ sign_binaries_t234() {
     wait_for_rcm
   fi
   rm -rf rcmboot_blob
+  local helper_status=0
   # ODMDATA arg equals its env copy; arg lists must split and empty positionals drop out.
   # shellcheck disable=SC2097,SC2098,SC2086
-  if MACHINE=$MACHINE BOARDID=$BOARDID FAB=$FAB BOARDSKU=$BOARDSKU BOARDREV=$BOARDREV CHIPREV=$CHIPREV CHIP_SKU=$CHIP_SKU ODMDATA="$ODMDATA" serial_number=$serial_number \
+  MACHINE=$MACHINE BOARDID=$BOARDID FAB=$FAB BOARDSKU=$BOARDSKU BOARDREV=$BOARDREV CHIPREV=$CHIPREV CHIP_SKU=$CHIP_SKU ODMDATA="$ODMDATA" serial_number=$serial_number \
     "$here/$FLASH_HELPER" --no-flash --sign -u "$keyfile" -v "$sbk_keyfile" $instance_args \
-    flash.xml.in $DTBFILE $EMC_BCT $ODMDATA $LNXFILE $ROOTFS_IMAGE; then
-    cp flashcmd.txt flash_signed.sh
-    sed -i -e's,--cfg secureflash.xml,--cfg internal-secureflash.xml,g' flash_signed.sh
-    cp secureflash.xml internal-secureflash.xml
-    if [ -e external-flash.xml.in ]; then
-      cp external-flash.xml.in external-secureflash.xml
-    fi
-    create_rcm_boot_script
-  else
-    return 1
+    flash.xml.in $DTBFILE $EMC_BCT $ODMDATA $LNXFILE $ROOTFS_IMAGE || helper_status=$?
+  if [ "$helper_status" -ne 0 ]; then
+    # Keep the helper's status: EXIT_BOARD_NOT_ANSWERING (a failed board-info
+    # read over RCM) is reported apart from a signing failure.
+    return "$helper_status"
   fi
+  cp flashcmd.txt flash_signed.sh
+  sed -i -e's,--cfg secureflash.xml,--cfg internal-secureflash.xml,g' flash_signed.sh
+  cp secureflash.xml internal-secureflash.xml
+  if [ -e external-flash.xml.in ]; then
+    cp external-flash.xml.in external-secureflash.xml
+  fi
+  create_rcm_boot_script
   if ! copy_bootloader_files_t234 bootloader_staging; then
     return 1
   fi
@@ -830,6 +833,29 @@ report_rcm_boot_failure() {
   local err
   err=$(grep 'ERROR' rcm-boot.output 2>/dev/null | tail -n 1)
   echo "ERR: RCM boot failed, the flash kernel did not start${err:+: $err}" >&2
+}
+
+# Status of tegra234-flash-helper.sh when a read over RCM (chip ID, fuses,
+# EEPROM) fails: its EXIT_BOARD_NOT_ANSWERING.
+EXIT_BOARD_NOT_ANSWERING=3
+
+# The signing step reads the board's fuses and EEPROM over RCM before it signs
+# anything, and tegraflash.py's own error goes only to the log. A board that
+# does not answer (a USB fault, or a board wedged in recovery) then looked
+# like a key or build problem. Name the cause and show the log's tail.
+# $1: status of sign_binaries_t234
+report_signing_failure() {
+  {
+    if [ "$1" -eq "$EXIT_BOARD_NOT_ANSWERING" ]; then
+      echo "ERR: device not responding at $(date -Is): the board did not answer the"
+      echo "     board-info read over RCM. This is not a signing or key problem."
+      echo "     Power cycle the board, put it in recovery mode again and retry."
+    else
+      echo "ERR: signing failed at $(date -Is)"
+    fi
+  } | tee -a "$logfile" >&2
+  echo "Last lines of $logfile:" >&2
+  tail -n 30 "$logfile" | sed 's/^/  | /' >&2
 }
 
 run_rcm_boot_t234() {
@@ -1315,11 +1341,14 @@ if [ "$CHIPID" = "0x23" ]; then
   step_banner "Signing binaries"
   rm -rf bootloader_staging
   mkdir bootloader_staging
+  sign_status=0
   # Log stdout but keep stderr on the terminal.
   # shellcheck disable=SC2069
-  if ! sign_binaries_t234 2>&1 >>"$logfile"; then
-    echo "ERR: signing failed at $(date -Is)" | tee -a "$logfile"
-    exit 1
+  sign_binaries_t234 2>&1 >>"$logfile" || sign_status=$?
+  if [ "$sign_status" -ne 0 ]; then
+    report_signing_failure "$sign_status"
+    [ "$sign_status" -eq "$EXIT_BOARD_NOT_ANSWERING" ] || exit 1
+    exit "$EXIT_BOARD_NOT_ANSWERING"
   fi
   if [ -z "$PRESIGNED" ]; then
     # boardvars.sh is written by the flash helper at runtime.
