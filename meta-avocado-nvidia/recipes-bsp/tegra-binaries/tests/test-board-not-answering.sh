@@ -67,11 +67,14 @@ msg=$(CHIPREV=1 run_helper 2>&1)
 rc=$?
 [ $rc -eq 3 ] && ok "a board-info read with no chip info exits 3" || bad "no chip info rc=$rc: $msg"
 
-setup usb-error ""
+setup usb-error "$usb_error"
 msg=$(CHIPREV="" run_helper 2>&1)
 rc=$?
 [ $rc -eq 3 ] && echo "$msg" | grep -q 'ERR: could not retrieve chip ID' \
   && ok "a chip ID read with no answer exits 3" || bad "chip ID rc=$rc: $msg"
+out=$(CHIPREV="" run_helper 2>/dev/null)
+echo "$out" | grep -qF "$usb_error" \
+  && ok "it keeps tegrarcm_v2's error on stdout, for the log" || bad "chip ID stdout: $out"
 
 echo "initrd-flash.sh"
 

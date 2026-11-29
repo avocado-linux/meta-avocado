@@ -278,9 +278,12 @@ if [ -z "$CHIPREV" ]; then
   fi
   # chipidargs and inst_args are argument lists; quoting them would pass one word.
   # shellcheck disable=SC2086
-  BR_CID=$("$here"/tegrarcm_v2 ${chipidargs} ${inst_args} --uid | grep BR_CID | cut -d' ' -f2)
+  uid_out=$("$here"/tegrarcm_v2 ${chipidargs} ${inst_args} --uid)
+  BR_CID=$(printf '%s\n' "$uid_out" | grep BR_CID | cut -d' ' -f2)
   chipid="$BR_CID"
   if [ -z "$chipid" ]; then
+    # Keep tegrarcm_v2's own output (a USB error, say) for initrd-flash.sh's log.
+    printf '%s\n' "$uid_out"
     echo "ERR: could not retrieve chip ID" >&2
     exit "$EXIT_BOARD_READ_FAILED"
   fi
