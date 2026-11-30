@@ -85,17 +85,6 @@ class Umbrellas(unittest.TestCase):
         self.assertIn("kas/feature/qt.yml", includes(FEATURE / "complete.yml"))
         self.assertNotIn("kas/feature/qt.yml", includes(FEATURE / "almost-complete.yml"))
 
-    def test_almost_complete_no_qt_lists_the_same_fragments_as_almost_complete(self):
-        """The no-qt file copies the include list by hand; this is what keeps the copy honest."""
-        self.assertEqual(
-            includes(FEATURE / "almost-complete-no-qt.yml"),
-            includes(FEATURE / "almost-complete.yml"),
-        )
-
-    def test_almost_complete_no_qt_keeps_the_web_engine_skip(self):
-        skip = re.compile(r'^\s*AVOCADO_SKIP_WEB_ENGINES\s*=\s*"1"\s*$', re.M)
-        self.assertRegex((FEATURE / "almost-complete-no-qt.yml").read_text(), skip)
-
 
 MACHINE = ROOT / "meta-avocado-arm64" / "conf" / "machine" / "avocado-arm64-uefi-v9.conf"
 

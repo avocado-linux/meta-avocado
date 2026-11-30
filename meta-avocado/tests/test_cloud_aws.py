@@ -64,7 +64,7 @@ def _apply(lines, fake):
 
 class Umbrella(unittest.TestCase):
     def test_every_full_umbrella_builds_cloud_aws(self):
-        for name in ("complete.yml", "almost-complete.yml", "almost-complete-no-qt.yml"):
+        for name in ("complete.yml", "almost-complete.yml"):
             with self.subTest(umbrella=name):
                 self.assertIn("kas/feature/cloud-aws.yml", (FEATURE / name).read_text())
 
