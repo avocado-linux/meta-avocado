@@ -96,6 +96,15 @@ def _staged_value(work_dir: str, filename: str, name: str) -> str:
     return ""
 
 
+def _selected_tree(work_dir: str) -> str:
+    """The DTBFILE the flash will write, from the staged environment file; "" when absent.
+
+    The one reader of the selected tree: the refusal below and the boot overlay stages
+    all ask the staged file, which holds the stock value with the carrier's patches applied.
+    """
+    return _staged_value(work_dir, ".env.initrd-flash", "DTBFILE")
+
+
 def _refuse_unflashed_trees(source: str, work_dir: str) -> None:
     """Deviation carrier-unflashed-tree-refused: refuse a carrier whose kernel tree the flash would skip.
 
@@ -109,7 +118,7 @@ def _refuse_unflashed_trees(source: str, work_dir: str) -> None:
       * the carrier pins CHECK_BOARDSKU to a SKU other than the selected tree's, without
         redirecting DTBFILE to that SKU's tree.
     """
-    selected = os.path.basename(_staged_value(work_dir, ".env.initrd-flash", "DTBFILE"))
+    selected = os.path.basename(_selected_tree(work_dir))
     if not selected:
         return
     shipped = sorted(
