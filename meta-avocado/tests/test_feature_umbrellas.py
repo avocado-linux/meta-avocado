@@ -2,19 +2,20 @@
 """kas/feature/complete.yml and almost-complete.yml: how the two umbrellas relate.
 
 complete.yml is what CI and the build cluster build, so its meaning must not
-move. almost-complete.yml is the same set without the two whole-browser
-compiles (chromium and qtwebengine); this checks that the two lists cannot
-drift apart and that only the almost-complete umbrella turns qtwebengine off.
+move. almost-complete.yml is the same set without the slow packages: browsers.yml
+(chromium), the whole qt.yml stack, and, through AVOCADO_SKIP_WEB_ENGINES,
+wpewebkit with its backend and launcher in the graphics group. This checks that
+the two include lists cannot drift apart beyond those two fragments and that only
+the almost-complete umbrella sets the skip variable.
 
 Run with:
     python3 -m unittest discover -s meta-avocado/tests
 """
 
 import re
+import types
 import unittest
 from pathlib import Path
-
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 FEATURE = ROOT / "kas" / "feature"
@@ -23,7 +24,9 @@ QT_GROUP = ROOT / "meta-avocado" / "recipes-avocado" / "packagegroups" / "packag
 GRAPHICS_GROUP = ROOT / "meta-avocado" / "recipes-avocado" / "packagegroups" / "packagegroup-avocado-feature-graphics.bb"
 
 # What almost-complete.yml leaves out of complete.yml, and nothing else: the
-# browsers, and the Qt stack nobody builds an image with.
+# browsers, and the Qt stack, which no image recipe in this layer installs.
+# Published consumers do install what the umbrella drops, so a published feed,
+# or a CVE scan that stands for one, uses complete.yml.
 SLOW = {"kas/feature/browsers.yml", "kas/feature/qt.yml"}
 
 # The webkit stack the graphics group carries: the engine, the backend only it
@@ -57,10 +60,29 @@ def opengl_packages(skip):
     return packages
 
 
+def qt5_packages(skip):
+    """The qt group's QT5_PACKAGES with AVOCADO_SKIP_WEB_ENGINES set to skip.
+
+    Words outside ${@...} are kept as written and each inline python line is
+    evaluated the way bitbake does; the DISTRO_FEATURES helper answers no.
+    """
+    src = QT_GROUP.read_text()
+    body = re.search(r'^QT5_PACKAGES = "(.*?)"$', src, re.M | re.S).group(1)
+    bb = types.SimpleNamespace(utils=types.SimpleNamespace(contains=lambda var, items, yes, no, d: no))
+    d = _Datastore(AVOCADO_SKIP_WEB_ENGINES=skip)
+    body = re.sub(r"\$\{@(.*)\} \\$", lambda m: eval(m.group(1), {"d": d, "bb": bb}) + " \\", body, flags=re.M)
+    return body.replace("\\\n", " ").split()
+
+
 def pins(path):
     """{repo: (commit, branch)} for every repo a kas fragment lists."""
-    repos = yaml.safe_load(path.read_text()).get("repos", {})
-    return {name: (repo["commit"], repo["branch"]) for name, repo in repos.items()}
+    out = {}
+    for name, body in re.findall(r"^  ([\w-]+):\n((?:    .*\n?)+)", path.read_text(), re.M):
+        commit = re.search(r"^\s+commit:\s*(\S+)", body, re.M)
+        branch = re.search(r"^\s+branch:\s*(\S+)", body, re.M)
+        if commit and branch:
+            out[name] = (commit.group(1), branch.group(1))
+    return out
 
 
 def includes(path):
@@ -93,9 +115,9 @@ class Umbrellas(unittest.TestCase):
         self.assertEqual(engines["meta-qt5"], pins(FEATURE / "qt.yml")["meta-qt5"])
 
     def test_qt_group_keeps_qtwebengine_unless_skipped(self):
-        src = QT_GROUP.read_text()
-        self.assertRegex(src, r"AVOCADO_SKIP_WEB_ENGINES")
-        self.assertRegex(src, r"qtwebengine")
+        self.assertIn("qtwebengine", qt5_packages(None))
+        self.assertNotIn("qtwebengine", qt5_packages("1"))
+        self.assertIn("qtbase", qt5_packages("1"))
 
 
 class GraphicsGroupWebkit(unittest.TestCase):
