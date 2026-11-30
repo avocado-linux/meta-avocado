@@ -73,6 +73,22 @@ cat >"$work/base.dts" <<'EOF'
 EOF
 dtc -@ -I dts -O dtb -o "$work/tegraflash-bsp/tegra234-test.dtb" "$work/base.dts" 2>/dev/null
 printf 'DTBFILE="tegra234-test.dtb"\n' >"$work/tegraflash-bsp/.env.initrd-flash"
+# The hook bounds the device tree by the kernel-dtb slot in the flash layouts
+# the BSP ships, and refuses a BSP that has none.
+for layout in internal-flash-emmc.xml external-flash.xml.in; do
+  cat >"$work/tegraflash-bsp/$layout" <<'EOF'
+<partition_layout version="01.00.0000">
+    <device type="sdmmc_user" instance="3">
+        <partition name="A_kernel-dtb" type="kernel_dtb">
+            <size> 786432 </size>
+        </partition>
+        <partition name="B_kernel-dtb" type="kernel_dtb">
+            <size> 786432 </size>
+        </partition>
+    </device>
+</partition_layout>
+EOF
+done
 cat >"$work/spi.dts" <<'EOF'
 /dts-v1/;
 /plugin/;
