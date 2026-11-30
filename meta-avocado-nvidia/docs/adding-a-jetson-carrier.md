@@ -380,8 +380,10 @@ What this asks of a carrier extension:
 
 The Orin equivalent is per-SKU: meta-tegra's `tegra-flash-helper.sh`
 does its own `3701-0000` → `3701-$BOARDSKU` rewrite for the P3701
-family, but the Orin NX/Nano parts still pin `CHECK_BOARDSKU` as the
-ICAM-540 example above does.
+family's SDRAM, PMIC and BPMP files.
+It no longer applies to the AGX Orin kernel tree, which the machine
+names from `TEGRA_BOARDSKU` (see step 4). The Orin NX/Nano parts still
+pin `CHECK_BOARDSKU` as the ICAM-540 example above does.
 
 Regression test:
 [tests/test-module-sku-retarget.sh](../recipes-bsp/tegra-binaries/tests/test-module-sku-retarget.sh).
@@ -454,7 +456,9 @@ evidence to the SOM manifest once seen. See
   doesn't match `CHECK_BOARDSKU` in flashvars, tegraflash refuses to
   sign with `actual board SKU X does not match expected board SKU Y`.
   On Orin, set `CARRIER_FV_CHECK_BOARDSKU` to the SOM SKU you expect
-  on the carrier. On Thor, leave it unset and let the module be
+  on the carrier. AGX Orin then also needs `CARRIER_ENV_DTBFILE` for
+  that SKU's tree, and the engine refuses without it; see step 4. On
+  Thor, leave it unset and let the module be
   detected — see *Module SKU auto-detection* above.
 - **Wrong SDRAM dts bricks DRAM init.** SKU 0000 vs 0001 SDRAM params
   are not compatible. Without `CARRIER_FV_WB0SDRAM_BCT` and
