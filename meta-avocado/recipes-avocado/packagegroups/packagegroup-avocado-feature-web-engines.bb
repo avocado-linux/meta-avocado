@@ -5,11 +5,12 @@ PACKAGE_ARCH = "${MACHINE_ARCH}"
 inherit packagegroup
 PACKAGES = "${PN}"
 
-# The two web engines are kept out of kas/feature/almost-complete.yml because
-# each is a whole-browser compile that outlasts the rest of an umbrella build.
-# Stack kas/feature/web-engines.yml to build them. The gates match the groups they
-# came from: chromium needs opengl and wayland (browsers), qtwebengine needs
-# opengl (qt).
+# kas/feature/almost-complete.yml leaves these two web engines out, along with
+# wpewebkit and the rest of the qt stack, because each is a whole-browser compile
+# or a long build that outlasts the rest of an umbrella build. Stack
+# kas/feature/web-engines.yml to build only these two. The gates match the
+# groups they came from: chromium needs opengl and wayland (browsers),
+# qtwebengine needs opengl (qt).
 
 # A machine family can drop chromium it cannot build, as the browsers group
 # allows: qcom-base.inc sets BROWSER_PACKAGES:qcom = "" (chromium 146 needs
