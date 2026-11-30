@@ -18,5 +18,6 @@ inherit packagegroup
 RDEPENDS:${PN} = " \
   userlandtools \
   python3-gpiozero \
+  swupdate \
   ${MACHINE_EXTRA_RRECOMMENDS} \
 "
