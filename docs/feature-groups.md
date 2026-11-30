@@ -161,8 +161,11 @@ kas build kas/machine/qemuarm64.yml:kas/feature/complete.yml
 
 Chromium, qtwebengine and wpewebkit are each a whole-browser compile in one
 `do_compile` task, so they outlast the rest of an umbrella build, and the Qt
-stack is a long build of its own that no image uses. To skip all of them, append
-`almost-complete.yml` instead of `complete.yml`:
+stack is a long build of its own that no image recipe in this layer installs. To
+skip all of them for a dev build, append `almost-complete.yml` instead of
+`complete.yml`. Build a published feed, or run a CVE scan meant to stand for
+one, with `complete.yml`: published consumers install what `almost-complete.yml`
+drops (`wpewebkit`, `wpebackend-fdo`, `cog`, and the `qt` packages):
 
 ```bash
 kas build kas/machine/qemuarm64.yml:kas/feature/almost-complete.yml

@@ -2,9 +2,11 @@
 """kas/feature/complete.yml and almost-complete.yml: how the two umbrellas relate.
 
 complete.yml is what CI and the build cluster build, so its meaning must not
-move. almost-complete.yml is the same set without the two whole-browser
-compiles (chromium and qtwebengine); this checks that the two lists cannot
-drift apart and that only the almost-complete umbrella turns qtwebengine off.
+move. almost-complete.yml is the same set without the slow packages: browsers.yml
+(chromium), the whole qt.yml stack, and, through AVOCADO_SKIP_WEB_ENGINES,
+wpewebkit with its backend and launcher in the graphics group. This checks that
+the two include lists cannot drift apart beyond those two fragments and that only
+the almost-complete umbrellas set the skip variable.
 
 Run with:
     python3 -m unittest discover -s meta-avocado/tests
@@ -21,7 +23,7 @@ QT_GROUP = ROOT / "meta-avocado" / "recipes-avocado" / "packagegroups" / "packag
 GRAPHICS_GROUP = ROOT / "meta-avocado" / "recipes-avocado" / "packagegroups" / "packagegroup-avocado-feature-graphics.bb"
 
 # What almost-complete.yml leaves out of complete.yml, and nothing else: the
-# browsers, and the Qt stack nobody builds an image with.
+# browsers, and the Qt stack, which no image recipe in this layer installs.
 SLOW = {"kas/feature/browsers.yml", "kas/feature/qt.yml"}
 
 # The webkit stack the graphics group carries: the engine, the backend only it

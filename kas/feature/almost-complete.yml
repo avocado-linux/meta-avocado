@@ -6,9 +6,13 @@ header:
 # Chromium and wpewebkit are each a whole-browser compile inside a single
 # do_compile task, so bitbake cannot spread it across its parallel tasks and
 # it sets the wall-clock time of an umbrella build; the qt stack is a long
-# build that no image of ours uses. complete.yml keeps its meaning for CI and
-# the build cluster; use this one for dev builds and feed iterations that do
-# not need a browser or Qt.
+# build, and no image recipe in this layer installs it. Use this one for dev
+# builds that do not need a browser or Qt. Do not build a published feed with
+# it, or run a CVE scan meant to stand for one: published consumers install
+# what it drops (wpewebkit, wpebackend-fdo and cog from ext-webkit; qtbase,
+# qtdeclarative, qtwayland and qtquickcontrols2 from the astra-1680-deepx
+# reference). complete.yml keeps its meaning for CI, the build cluster and the
+# published feeds.
 #
 # Keep the includes below identical to complete.yml's, minus browsers.yml and
 # qt.yml.
