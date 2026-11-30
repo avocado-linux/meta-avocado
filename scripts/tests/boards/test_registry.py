@@ -35,9 +35,15 @@ def test_registry_has_the_seven_jetson_machines():
     assert {b.family for b in all_boards()} == {"tegra"}
 
 
-def test_only_the_orin_nano_has_a_recovery_id():
-    ids = {b.machine: (b.rcm_id, b.rcm_evidence) for b in all_boards() if b.rcm_id}
-    assert ids == {"avocado-jetson-orin-nano": ("0955:7523", EVIDENCE)}
+def test_only_the_bench_seen_boards_have_a_recovery_id():
+    ids = {b.machine: b.rcm_id for b in all_boards() if b.rcm_id}
+    assert ids == {
+        "avocado-jetson-agx-orin": "0955:7023",
+        "avocado-jetson-agx-thor": "0955:7026",
+        "avocado-jetson-orin-nano": "0955:7523",
+    }
+    assert lookup("avocado-jetson-orin-nano").rcm_evidence == EVIDENCE
+    assert all((b.rcm_evidence or "").strip() for b in all_boards() if b.rcm_id)
 
 
 def test_lookup_returns_the_board():
