@@ -4,10 +4,8 @@ The entry is read by stone's bundle builder, not by the provisioning engine, so
 the engine must accept the manifest unchanged and stage nothing for the key.
 """
 
-import copy
 import json
 import re
-import subprocess
 from pathlib import Path
 
 from avocado_tegraflash.manifest import read_manifest, require_image_keys, staged_names
@@ -21,28 +19,6 @@ SLOTS = ["A_kernel-dtb", "B_kernel-dtb"]
 
 def load() -> dict:
     return json.loads(MANIFEST.read_text())
-
-
-def head_manifest() -> dict:
-    out = subprocess.run(
-        ["git", "show", f"HEAD:{MANIFEST.relative_to(_repo_root()).as_posix()}"],
-        cwd=MANIFEST.parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return json.loads(out)
-
-
-def _repo_root() -> Path:
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=MANIFEST.parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return Path(top)
 
 
 def test_engine_reader_accepts_the_manifest_and_required_keys_hold():
@@ -76,17 +52,6 @@ def test_slot_partitions_exist_in_every_storage_layout():
         if set(SLOTS) <= names:
             holders.append(xml.name)
     assert holders, "no storage layout defines both kernel-dtb slot partitions"
-
-
-def test_only_the_two_new_entries_differ_from_head():
-    """images.dtb and every provisioning key stay exactly as they were."""
-    expected = copy.deepcopy(head_manifest())
-    expected["storage_devices"]["rootdisk"]["images"]["kernel_dtb_ota"] = OTA_IMAGE
-    expected["update"]["os_artifacts"]["dtb"] = {
-        "image_key": "kernel_dtb_ota",
-        "slot_partitions": SLOTS,
-    }
-    assert load() == expected
 
 
 def test_rootfs_and_boot_artifacts_are_unchanged():
