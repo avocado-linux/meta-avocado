@@ -462,7 +462,10 @@ needs a reflash:
   keeps the devkit camera fragments and resets the carrier's camera nodes at
   every boot until you reflash it.
 
-**Scope.** This applies to unfused boards only.
+**Scope.** These manifests do not support fused boards, and nothing in the
+build, the delivery hook or the update refuses one. An OS update on a fused
+board still writes the unsigned tree to the inactive `kernel-dtb` slot. What
+the board does with that tree at the next boot is not tested.
 
 **When an updated tree fails to boot: unverified.** No hardware result has
 been recorded for either board, so this guide does not state what happens.
