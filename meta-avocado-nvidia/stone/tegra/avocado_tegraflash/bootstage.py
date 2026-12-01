@@ -67,6 +67,7 @@ def stage(
     log,
     *,
     carrier_dir: str | None = None,
+    bsp_dir: str | None = None,
     base_tree_name: str = "",
 ) -> str:
     """Run the stage on `view` and return a one-line summary.
@@ -75,7 +76,8 @@ def stage(
     copy, which the flash helper regenerates from it) and `stock_tree` the BSP's
     own copy of the tree it started from; either may be None or absent, which
     skips the replay. `carrier_dir` is the carrier slot and `base_tree_name` the
-    BSP's own DTBFILE name, the two things that tell a carrier tree is in use.
+    BSP's own DTBFILE name, the two things that tell a carrier tree is in use;
+    `bsp_dir` lets the camera policy tell a dynamic overlay the carrier ships.
     Raises EngineError when a list cannot be read, the camera strip cannot be
     proven safe, or an overlay the policy modified fails to apply.
     """
@@ -93,7 +95,9 @@ def stage(
     patches = carrier_patches(env_text, validate=False)
     shape = _shape(carrier_dir, base_tree_name, env_text)
     before = _snapshot(view, overlay_chain(lists))
-    modified = apply_policy(view, lists, shape, carrier_sets_plugin_list(patches), runner, log)
+    modified = apply_policy(
+        view, lists, shape, carrier_sets_plugin_list(patches), runner, log, carrier_dir=carrier_dir, bsp_dir=bsp_dir
+    )
     # Only an overlay file the policy rewrote is the platform's own artifact; a list trim alone leaves
     # NVIDIA's files as shipped, so a failure there is the integrator's to read, not a refusal.
     rewritten = {name for name, data in before.items() if _snapshot(view, [name]).get(name) != data}
@@ -165,5 +169,6 @@ def stage_for_provision(data_dir: str, man, work: Path, runner, log=print) -> st
         runner,
         log,
         carrier_dir=str(carrier_dir) if carrier_dir and carrier_dir.is_dir() else None,
+        bsp_dir=str(bsp),
         base_tree_name=os.path.basename(stock_name),
     )

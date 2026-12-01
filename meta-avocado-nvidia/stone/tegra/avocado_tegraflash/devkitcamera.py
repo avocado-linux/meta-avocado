@@ -142,6 +142,17 @@ def _rewrite_plugin_assignments(path: str, text: str) -> str:
     return "\n".join(out)
 
 
+def _carrier_ships_own(name: str, carrier_dir: str | None, bsp_dir: str | None) -> bool:
+    """Whether the carrier slot holds `name` with bytes that differ from the BSP's copy."""
+    if carrier_dir is None or bsp_dir is None:
+        return False
+    theirs = os.path.join(carrier_dir, name)
+    if not os.path.isfile(theirs):
+        return False
+    stock = os.path.join(bsp_dir, name)
+    return not os.path.isfile(stock) or Path(theirs).read_bytes() != Path(stock).read_bytes()
+
+
 def apply_policy(
     view: EffectiveView,
     lists: OverlayLists,
@@ -149,9 +160,15 @@ def apply_policy(
     carrier_list_set: bool,
     runner,
     log,
+    *,
+    carrier_dir: str | None = None,
+    bsp_dir: str | None = None,
 ) -> bool:
     """Strip the devkit camera fragments from the work directory when a carrier tree is in use.
 
+    `carrier_dir` and `bsp_dir` let the policy tell a dynamic overlay the carrier
+    ships from the BSP's own: the carrier's camera setup lives in that overlay, so
+    the strip leaves it alone.
     Returns whether the dynamic overlay or the working flashvars was modified.
     Raises EngineError, before changing either file, when the strip cannot be
     proven safe.
@@ -169,6 +186,9 @@ def apply_policy(
     original = list(lists.plugin_manager or ())
     trimmed = [e for e in original if CAMERA_OVERLAY_MARKER not in e]
     dynamic = next((e for e in original if e.endswith(DYNAMIC_SUFFIX)), None)
+    if dynamic is not None and _carrier_ships_own(dynamic, carrier_dir, bsp_dir):
+        log(_PREFIX + f"the carrier ships its own {dynamic}, which carries its camera setup; left unchanged")
+        return False
     for name in (dynamic, *REQUIRED_OVERLAYS):
         if name in original and name not in trimmed:
             raise EngineError(f"{PLUGIN_MANAGER}: dropping the camera overlays would also drop {name}")

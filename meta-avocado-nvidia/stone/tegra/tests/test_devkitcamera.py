@@ -112,10 +112,30 @@ def make_work(work, dynamic_text=DYNAMIC_DTS, plugin_list=LIST, flashvars_prefix
     return EffectiveView.work_dir(str(work))
 
 
-def run_policy(view, *, shape=CarrierShape.A, carrier_list_set=False):
+def run_policy(view, *, shape=CarrierShape.A, carrier_list_set=False, carrier_dir=None, bsp_dir=None):
     logged = []
-    modified = apply_policy(view, view.overlay_lists(), shape, carrier_list_set, SubprocessRunner(), logged.append)
+    modified = apply_policy(
+        view,
+        view.overlay_lists(),
+        shape,
+        carrier_list_set,
+        SubprocessRunner(),
+        logged.append,
+        carrier_dir=carrier_dir,
+        bsp_dir=bsp_dir,
+    )
     return modified, logged
+
+
+def make_slots(tmp_path, carrier_dynamic=None):
+    """A BSP slot with the stock dynamic overlay and a carrier slot, shipping `carrier_dynamic` when given."""
+    bsp, carrier = tmp_path / "bsp", tmp_path / "carrier"
+    bsp.mkdir()
+    carrier.mkdir()
+    compile_dts(bsp / DYNAMIC, DYNAMIC_DTS, overlay=True)
+    if carrier_dynamic is not None:
+        compile_dts(carrier / DYNAMIC, carrier_dynamic, overlay=True)
+    return str(carrier), str(bsp)
 
 
 def flashvars_list(work):
@@ -298,3 +318,43 @@ def test_dynamic_overlay_named_like_a_camera_entry_is_refused(work):
     with pytest.raises(EngineError, match="x-camera-y-dynamic.dtbo"):
         run_policy(view)
     assert (work / "flashvars").read_text() == f'PLUGIN_MANAGER_OVERLAYS="{name}"\n'
+
+
+CARRIER_DYNAMIC_DTS = DYNAMIC_DTS.replace("cam0-node", "carrier-cam0-node")
+
+
+def test_carrier_shipped_dynamic_overlay_keeps_its_camera_fragments(work, tmp_path):
+    view = make_work(work, CARRIER_DYNAMIC_DTS)
+    carrier, bsp = make_slots(tmp_path, CARRIER_DYNAMIC_DTS)
+    overlay_before = (work / DYNAMIC).read_bytes()
+    vars_before = (work / "flashvars").read_bytes()
+
+    modified, logged = run_policy(view, carrier_dir=carrier, bsp_dir=bsp)
+
+    assert modified is False
+    assert (work / DYNAMIC).read_bytes() == overlay_before
+    assert (work / "flashvars").read_bytes() == vars_before
+    assert logged == [
+        f"devkit camera fragments: the carrier ships its own {DYNAMIC}, which carries its camera setup; left unchanged"
+    ]
+
+
+def test_carrier_copy_identical_to_the_bsp_one_is_still_stripped(work, tmp_path):
+    view = make_work(work)
+    carrier, bsp = make_slots(tmp_path)
+    shutil.copyfile(bsp + "/" + DYNAMIC, carrier + "/" + DYNAMIC)
+
+    modified, _ = run_policy(view, carrier_dir=carrier, bsp_dir=bsp)
+
+    assert modified is True
+    assert [n for n in read_tree(work / DYNAMIC) if "camera" in n] == []
+
+
+def test_carrier_without_its_own_dynamic_overlay_is_still_stripped(work, tmp_path):
+    view = make_work(work)
+    carrier, bsp = make_slots(tmp_path)
+
+    modified, _ = run_policy(view, carrier_dir=carrier, bsp_dir=bsp)
+
+    assert modified is True
+    assert [n for n in read_tree(work / DYNAMIC) if "camera" in n] == []

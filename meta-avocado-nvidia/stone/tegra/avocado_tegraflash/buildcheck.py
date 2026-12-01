@@ -197,6 +197,7 @@ def check(args: argparse.Namespace, log=print) -> int:
             SubprocessRunner(),
             log,
             carrier_dir=str(carrier) if carrier else None,
+            bsp_dir=str(bsp),
             base_tree_name=os.path.basename(_selected_tree(str(bsp))),
         )
         if snapshot is not None:
