@@ -230,6 +230,7 @@ def test_deviation_registry_names():
         "boot-tools-from-tools-dir",
         "force-policy-table",
         "erase-flags-boolean",
+        "carrier-unflashed-tree-refused",
     }
     assert all(isinstance(v, str) and v and "\n" not in v for v in deviations.DEVIATIONS.values())
 

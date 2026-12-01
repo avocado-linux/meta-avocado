@@ -42,14 +42,18 @@ def _run_boards(monkeypatch, tmp_path):
     return result.exit, result.stdout
 
 
-def test_boards_lists_seven_lines_with_orin_nano_id(monkeypatch, tmp_path, no_subprocess):
+def test_boards_lists_seven_lines_with_three_recovery_ids(monkeypatch, tmp_path, no_subprocess):
     rc, out = _run_boards(monkeypatch, tmp_path)
     lines = out.splitlines()
     assert rc == 0
     assert len(lines) == 7
-    orin = [ln for ln in lines if "0955:7523" in ln]
-    assert len(orin) == 1
-    assert sum(ln.rstrip().endswith("none recorded") for ln in lines) == 6
+    shown = {ln.split()[0]: " ".join(ln.split()[2:]) for ln in lines}
+    assert {m: i for m, i in shown.items() if i != "none recorded"} == {
+        "avocado-jetson-agx-orin": "0955:7023",
+        "avocado-jetson-agx-thor": "0955:7026",
+        "avocado-jetson-orin-nano": "0955:7523",
+    }
+    assert sum(ln.rstrip().endswith("none recorded") for ln in lines) == 4
 
 
 def test_boards_line_names_machine_family_and_id(monkeypatch, tmp_path, no_subprocess):

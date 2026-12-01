@@ -187,7 +187,7 @@ and the tests below fail until each one is edited:
 | `meta-avocado-nvidia/stone/tegra/tests/parity/test_cases.py` | `len(stems) == 7` in `test_every_manifest_naming_the_script_is_covered`, and the profile-case total (`32`) in `test_profile_cases_total_32_from_manifest_data` |
 | `meta-avocado-nvidia/stone/tegra/tests/parity/test_fixtures.py` | `len(MANIFESTS) == 7` in `test_scan_finds_all_seven_manifests` |
 | `scripts/tests/boards/test_registry.py` | the machine list in `test_registry_has_the_seven_jetson_machines` (registry tests go away with the registry) |
-| `scripts/tests/boards/test_boards_command.py` | `len(lines) == 7` in `test_boards_lists_seven_lines_with_orin_nano_id` (same) |
+| `scripts/tests/boards/test_boards_command.py` | `len(lines) == 7` in `test_boards_lists_seven_lines_with_three_recovery_ids` (same) |
 
 The launcher tests under `scripts/tests/launch/` need no edit for a new
 manifest: they read the manifests and validate the recovery ids.

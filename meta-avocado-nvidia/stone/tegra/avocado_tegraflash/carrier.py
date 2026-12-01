@@ -11,6 +11,8 @@ _FV = "CARRIER_FV_"
 _ENV = "CARRIER_ENV_"
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _UNSAFE = '"$`\\\n'
+_P3701_TREE = re.compile(r"tegra234-p3737-0000\+p3701-[0-9]{4}-nv\.dtb")
+_P3701_SKU = re.compile(r"p3701-([0-9]{4})-nv\.dtb")
 
 
 def _strip_quotes(val: str, quotes: tuple[str, ...] = ('"', "'")) -> str:
@@ -79,7 +81,59 @@ def apply_carrier(
         return
     log(f"Carrier-BSP overlay: {source} ({count} file(s))")
     merge_tree(source, work_dir)
+    _apply_env(work_dir, log)
+    _refuse_unflashed_trees(source, work_dir)
 
+
+def _staged_value(work_dir: str, filename: str, name: str) -> str:
+    """The value of `<name>=` in a staged flash variable file; "" when the file or the line is absent."""
+    path = os.path.join(work_dir, filename)
+    if not os.path.isfile(path):
+        return ""
+    for line in read_text_preserving(path).split("\n"):
+        if line.startswith(name + "="):
+            return _strip_quotes(line[len(name) + 1 :])
+    return ""
+
+
+def _refuse_unflashed_trees(source: str, work_dir: str) -> None:
+    """Deviation carrier-unflashed-tree-refused: refuse a carrier whose kernel tree the flash would skip.
+
+    The flash writes the one tree DTBFILE names, and the helper no longer rewrites that
+    name to the module's SKU. Two carrier shapes leave the carrier's intent unflashed with
+    nothing else to say so, and both end here:
+
+      * the carrier ships a P3701 tree under a name other than the selected one, and does
+        not ship the selected one (typically a merged tree still under the old SKU 0000
+        stock name);
+      * the carrier pins CHECK_BOARDSKU to a SKU other than the selected tree's, without
+        redirecting DTBFILE to that SKU's tree.
+    """
+    selected = os.path.basename(_staged_value(work_dir, ".env.initrd-flash", "DTBFILE"))
+    if not selected:
+        return
+    shipped = sorted(
+        e.name for e in os.scandir(source) if e.is_file(follow_symlinks=False) or e.is_symlink()
+    )
+    stray = [n for n in shipped if n != selected and _P3701_TREE.fullmatch(n)]
+    if stray and selected not in shipped:
+        raise EngineError(
+            f"carrier BSP ships {', '.join(stray)}, but the flash selects {selected}, which the carrier "
+            f"does not ship, so {stray[0]} would not be flashed; shadow {selected} with the tree "
+            f"(shipping both names works for every BSP), or set CARRIER_ENV_DTBFILE to {stray[0]} "
+            "for a module of another SKU"
+        )
+    tree_sku = _P3701_SKU.search(selected)
+    pin = _staged_value(work_dir, "flashvars", "CHECK_BOARDSKU")
+    if tree_sku and pin and pin != tree_sku.group(1):
+        raise EngineError(
+            f"carrier BSP pins CHECK_BOARDSKU={pin}, but the flash selects {selected}, the tree for SKU "
+            f"{tree_sku.group(1)}, and nothing rewrites the tree name to the module's SKU; set "
+            f"CARRIER_ENV_DTBFILE to the tree for SKU {pin} (shipped in the carrier slot), or drop the pin"
+        )
+
+
+def _apply_env(work_dir: str, log: Callable[[str], None]) -> None:
     carrier_env = os.path.join(work_dir, "carrier.env")
     if not os.path.isfile(carrier_env):
         return

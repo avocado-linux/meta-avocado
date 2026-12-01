@@ -235,6 +235,23 @@ DTB, custom BPMP firmware, etc.), drop them into
 copied as part of the overlay step and shadow any same-named MACHINE
 file.
 
+The AGX Orin target flashes `tegra234-p3737-0000+p3701-0005-nv.dtb`. A
+carrier that overrides the tree by shipping a file under the stock name
+must use that name, because a file still named for p3701-0000 is no
+longer flashed. A carrier that redirects the tree to its own file name
+with `CARRIER_ENV_DTBFILE` is unaffected. A carrier that re-pins
+`CARRIER_FV_CHECK_BOARDSKU` to another P3701 SKU must also redirect the
+tree with `CARRIER_ENV_DTBFILE`: the default tree is the 0005 one, and
+the flash helper's rewrite of `p3701-0000` to the module's SKU no longer
+matches the default name. Device-tree overlay delivery refuses a carrier
+that redirects the tree and one that ships a file under the stock name,
+so such a carrier cannot use it. The provisioning engine refuses, naming
+the files, when a carrier ships a P3701 tree under a name the flash does
+not select and does not ship the selected one (a merged tree still named
+for p3701-0000, say), and when a carrier pins `CARRIER_FV_CHECK_BOARDSKU`
+to another SKU without redirecting the tree. The fix is to
+shadow the 0005 name; a carrier that ships both names works with every BSP.
+
 For the iCAM-540, these are six files (~2.5 MB total):
 
 - `tegra234-p3768-0000+p3767-0001-nv.dtb` — kernel DTB
@@ -363,8 +380,10 @@ What this asks of a carrier extension:
 
 The Orin equivalent is per-SKU: meta-tegra's `tegra-flash-helper.sh`
 does its own `3701-0000` → `3701-$BOARDSKU` rewrite for the P3701
-family, but the Orin NX/Nano parts still pin `CHECK_BOARDSKU` as the
-ICAM-540 example above does.
+family's SDRAM, PMIC and BPMP files.
+It no longer applies to the AGX Orin kernel tree, which the machine
+names from `TEGRA_BOARDSKU` (see step 4). The Orin NX/Nano parts still
+pin `CHECK_BOARDSKU` as the ICAM-540 example above does.
 
 Regression test:
 [tests/test-module-sku-retarget.sh](../recipes-bsp/tegra-binaries/tests/test-module-sku-retarget.sh).
@@ -437,7 +456,9 @@ evidence to the SOM manifest once seen. See
   doesn't match `CHECK_BOARDSKU` in flashvars, tegraflash refuses to
   sign with `actual board SKU X does not match expected board SKU Y`.
   On Orin, set `CARRIER_FV_CHECK_BOARDSKU` to the SOM SKU you expect
-  on the carrier. On Thor, leave it unset and let the module be
+  on the carrier. AGX Orin then also needs `CARRIER_ENV_DTBFILE` for
+  that SKU's tree, and the engine refuses without it; see step 4. On
+  Thor, leave it unset and let the module be
   detected — see *Module SKU auto-detection* above.
 - **Wrong SDRAM dts bricks DRAM init.** SKU 0000 vs 0001 SDRAM params
   are not compatible. Without `CARRIER_FV_WB0SDRAM_BCT` and
@@ -464,10 +485,9 @@ evidence to the SOM manifest once seen. See
   meta-tegra `tegraflash-bsp/` into a `nativesdk-tegra-bsp-common`
   package available to all Jetson targets via SDK. BSP extensions
   would then ship only their per-carrier delta.
-- **SOM-SKU detection on Orin** — T264 does this already (see
-  *Module SKU auto-detection* above). T234's per-SKU file naming is
-  irregular enough that the same one-token substitution does not
-  cover it, so Orin carriers still pin `CHECK_BOARDSKU`.
+- AGX Orin derives its kernel device tree from TEGRA_BOARDSKU at build
+  time; flash-time SKU detection is needed only when a target drops the
+  SKU pin.
 
 ## See also
 

@@ -342,3 +342,88 @@ def test_absolute_carrier_name_stays_inside_the_data_dir(tmp_path):
     out = []
     apply_carrier(data, str(Path(data) / SLOT), work, log=out.append)
     assert out[0].startswith("Carrier-BSP source not found:")
+
+
+# --- a carrier tree the flash will not select is refused, not skipped silently ---
+
+OLD_TREE = "tegra234-p3737-0000+p3701-0000-nv.dtb"
+NEW_TREE = "tegra234-p3737-0000+p3701-0005-nv.dtb"
+SKU4_TREE = "tegra234-p3737-0000+p3701-0004-nv.dtb"
+FLASH_ENV = f'DTBFILE="{NEW_TREE}"\nROOTFS=x\n'
+FLASH_VARS = 'ODMDATA=old\nCHECK_BOARDSKU="0005"\n'
+
+
+def _refusal(tmp_path, files, flashvars=FLASH_VARS, initrd=FLASH_ENV):
+    data, work = _setup(tmp_path, files, flashvars=flashvars, initrd=initrd)
+    with pytest.raises(EngineError) as exc:
+        _run(data, work)
+    return str(exc.value)
+
+
+def _passes(tmp_path, files, flashvars=FLASH_VARS, initrd=FLASH_ENV):
+    data, work = _setup(tmp_path, files, flashvars=flashvars, initrd=initrd)
+    _run(data, work)
+
+
+@pytest.mark.deviation("carrier-unflashed-tree-refused")
+def test_a_tree_only_under_the_old_stock_name_is_refused_naming_both_files_and_the_fixes(tmp_path):
+    message = _refusal(tmp_path, {OLD_TREE: "merged"})
+    assert OLD_TREE in message and NEW_TREE in message
+    assert "not be flashed" in message and "shadow" in message and "CARRIER_ENV_DTBFILE" in message
+
+
+@pytest.mark.deviation("carrier-unflashed-tree-refused")
+def test_the_old_name_is_refused_with_a_carrier_env_that_redirects_nothing(tmp_path):
+    _refusal(tmp_path, {OLD_TREE: "merged", "carrier.env": 'CARRIER_LABEL="x"\n'})
+
+
+@pytest.mark.deviation("carrier-unflashed-tree-refused")
+def test_a_symlinked_tree_under_the_old_name_is_refused_too(tmp_path):
+    data, work = _setup(tmp_path, {"other.bin": "x"}, flashvars=FLASH_VARS, initrd=FLASH_ENV)
+    (Path(data) / SLOT / OLD_TREE).symlink_to("elsewhere.dtb")
+    with pytest.raises(EngineError):
+        _run(data, work)
+
+
+@pytest.mark.deviation("carrier-unflashed-tree-refused")
+def test_a_pin_to_another_sku_without_a_tree_redirect_is_refused_naming_the_pin_and_the_fix(tmp_path):
+    files = {"carrier.env": 'CARRIER_FV_CHECK_BOARDSKU="0004"\n'}
+    message = _refusal(tmp_path, files)
+    assert "CHECK_BOARDSKU" in message and "0004" in message and NEW_TREE in message
+    assert "CARRIER_ENV_DTBFILE" in message
+
+
+def test_a_carrier_shipping_both_names_passes(tmp_path):
+    _passes(tmp_path, {NEW_TREE: "a", OLD_TREE: "b"})
+
+
+def test_a_carrier_shipping_only_the_selected_name_passes(tmp_path):
+    _passes(tmp_path, {NEW_TREE: "merged"})
+
+
+def test_a_redirect_to_the_old_name_makes_it_the_selected_tree(tmp_path):
+    _passes(tmp_path, {OLD_TREE: "merged", "carrier.env": f'CARRIER_ENV_DTBFILE="{OLD_TREE}"\n'}, flashvars='ODMDATA=old\nCHECK_BOARDSKU="0000"\n')
+
+
+def test_a_pin_to_another_sku_with_a_redirect_to_that_skus_tree_passes(tmp_path):
+    files = {
+        SKU4_TREE: "merged",
+        "carrier.env": f'CARRIER_FV_CHECK_BOARDSKU="0004"\nCARRIER_ENV_DTBFILE="{SKU4_TREE}"\n',
+    }
+    _passes(tmp_path, files)
+
+
+def test_a_pin_matching_the_selected_tree_passes(tmp_path):
+    _passes(tmp_path, {"carrier.env": 'CARRIER_FV_CHECK_BOARDSKU="0005"\n'})
+
+
+def test_no_pin_in_the_flash_variables_is_not_checked(tmp_path):
+    _passes(tmp_path, {"carrier.env": 'CARRIER_FV_CHECK_BOARDSKU="0004"\n'}, flashvars="ODMDATA=old\n")
+
+
+def test_a_tree_for_another_board_family_passes(tmp_path):
+    _passes(tmp_path, {"tegra234-p3768-0000+p3767-0001-nv.dtb": "x"})
+
+
+def test_no_selected_tree_in_the_flash_environment_is_not_checked(tmp_path):
+    _passes(tmp_path, {OLD_TREE: "merged"}, initrd="NO_OTHER=1\n")
