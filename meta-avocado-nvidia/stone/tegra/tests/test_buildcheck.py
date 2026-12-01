@@ -111,7 +111,7 @@ def write_manifest(path, bsp="/bsp", carrier="/carrier", ota=False):
     if carrier:
         images["tegraflash_carrier_bsp"] = carrier
     if ota:
-        images["kernel_dtb_ota"] = OTA
+        images["kernel_dtb_ota"] = OTA if ota is True else ota
     path.write_text(json.dumps({"storage_devices": {"rootdisk": {"images": images, "tegraflash": {}}}}))
     return path
 
@@ -422,6 +422,7 @@ def test_read_ota_image_declared_absent_and_unreadable(tmp_path):
 
     assert read_ota_image(write_manifest(tmp_path / "a.json", ota=True)) == OTA
     assert read_ota_image(write_manifest(tmp_path / "b.json")) == ""
+    assert read_ota_image(write_manifest(tmp_path / "c.json", ota={"out": OTA, "size": 1})) == OTA
     with pytest.raises(EngineError, match="cannot read manifest"):
         read_ota_image(tmp_path / "missing.json")
     (tmp_path / "bad.json").write_text("{")

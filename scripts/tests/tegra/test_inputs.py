@@ -54,7 +54,6 @@ def test_image_entries_skips_object_valued_boot(deploy_tree):
         "tegraflash_engine",
         "tegraflash_tools",
         "tegraflash_carrier_bsp",
-        "kernel_dtb_ota",
     }
 
 

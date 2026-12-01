@@ -149,6 +149,12 @@ def read_ota_image(path: str | Path) -> str:
     value = _object(rootdisk.get("images"), where).get("kernel_dtb_ota")
     if value is None:
         return ""
+    # Object form like images.boot, which stone validate skips; a string is what the
+    # overlay delivery fragment writes once it has staged the file.
+    if isinstance(value, dict):
+        value = value.get("out")
+        if value is None:
+            return ""
     return os.path.basename(_text(value, f"{where}.kernel_dtb_ota"))
 
 

@@ -109,7 +109,11 @@
           "size": 128,
           "size_unit": "mebibytes"
         },
-        "kernel_dtb_ota": "kernel-dtb-ota.dtb",
+        "kernel_dtb_ota": {
+          "out": "kernel-dtb-ota.dtb",
+          "size": 768,
+          "size_unit": "kibibytes"
+        },
         "tegraflash_initramfs": "tegra-initrd-flash-initramfs-avocado-jetson-orin-nano.cboot",
         "tegraflash_esp": "tegra-espimage-avocado-jetson-orin-nano.esp",
         "tegraflash_tos": "tos-avocado-jetson-orin-nano.img",

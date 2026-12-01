@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from avocado_tegraflash.manifest import read_manifest, require_image_keys, staged_names
+from avocado_tegraflash.manifest import read_manifest, read_ota_image, require_image_keys, staged_names
 
 STONE_DIR = Path(__file__).resolve().parents[2]
 MANIFEST = STONE_DIR / "stone-jetson-orin-nano.json"
@@ -34,8 +34,14 @@ def test_engine_stages_nothing_under_the_ota_image_name():
     assert "kernel_dtb_ota" not in names
 
 
-def test_images_names_the_fixed_ota_image():
-    assert load()["storage_devices"]["rootdisk"]["images"]["kernel_dtb_ota"] == OTA_IMAGE
+def test_images_declares_the_ota_image_in_object_form():
+    """stone validate skips object entries, so nothing has to deploy the file."""
+    entry = load()["storage_devices"]["rootdisk"]["images"]["kernel_dtb_ota"]
+    assert entry == {"out": OTA_IMAGE, "size": 768, "size_unit": "kibibytes"}
+
+
+def test_read_ota_image_resolves_the_out_name():
+    assert read_ota_image(MANIFEST) == OTA_IMAGE
 
 
 def test_os_artifact_dtb_points_at_that_image_and_the_slot_pair_in_order():
