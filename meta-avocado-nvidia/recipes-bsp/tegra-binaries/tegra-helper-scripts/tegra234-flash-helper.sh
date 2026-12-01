@@ -263,6 +263,11 @@ fuselevel="fuselevel_production"
 # attributes
 cvm_bin=$(mktemp cvm.bin.XXXXX)
 
+# Exit status when reading the board over RCM (chip ID, fuses, EEPROM) fails.
+# Usually the board did not answer (USB, recovery mode), but the read also
+# signs its applet with the keys given, so only the log says which.
+# initrd-flash.sh reports this apart from a signing failure.
+EXIT_BOARD_READ_FAILED=3
 skipuid=""
 bootauth=""
 BR_CID=
@@ -273,11 +278,14 @@ if [ -z "$CHIPREV" ]; then
   fi
   # chipidargs and inst_args are argument lists; quoting them would pass one word.
   # shellcheck disable=SC2086
-  BR_CID=$("$here"/tegrarcm_v2 ${chipidargs} ${inst_args} --uid | grep BR_CID | cut -d' ' -f2)
+  uid_out=$("$here"/tegrarcm_v2 ${chipidargs} ${inst_args} --uid)
+  BR_CID=$(printf '%s\n' "$uid_out" | grep BR_CID | cut -d' ' -f2)
   chipid="$BR_CID"
   if [ -z "$chipid" ]; then
+    # Keep tegrarcm_v2's own output (a USB error, say) for initrd-flash.sh's log.
+    printf '%s\n' "$uid_out"
     echo "ERR: could not retrieve chip ID" >&2
-    exit 1
+    exit "$EXIT_BOARD_READ_FAILED"
   fi
   if [ "${chipid:6:2}" = "23" ]; then
     if [ "$CHIPID" != "0x23" ]; then
@@ -368,12 +376,12 @@ if [ -z "$FAB" ] || [ -z "$BOARDID" ]; then
       --device_config "$DEVICE_CONFIG" --misc_config "$MISC_CONFIG" --bins "mb2_applet applet_t234.bin" \
       --cmd "readfuses fuse_t234.bin fuse_t234.xml; dump eeprom cvm ${cvm_bin}; dump try_custinfo ${custinfo_out}; reboot recovery"; then
       echo "ERR: could not retrieve EEPROM board information" >&2
-      exit 1
+      exit "$EXIT_BOARD_READ_FAILED"
     fi
     # The chip_info.bin_bak file is created as a side effect of the above tegraflash.py invocation
     if [ ! -e chip_info.bin_bak ]; then
       echo "ERR: chip_info.bin_bak missing after dumping boardinfo" >&2
-      exit 1
+      exit "$EXIT_BOARD_READ_FAILED"
     fi
     CHIP_SKU=$("$here"/chkbdinfo -C chip_info.bin_bak | tr -d '[:space:]')
     board_ramcode=$("$here"/chkbdinfo -R chip_info.bin_bak)
