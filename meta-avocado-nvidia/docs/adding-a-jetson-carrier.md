@@ -374,8 +374,9 @@ outcome. A tree merged from declared overlays exists only at provision, so
 the build-time run says it cannot see it.
 
 **Camera strip.** When a carrier device tree is in use (Shape A or Shape B
-below) and the carrier does not set its own `PLUGIN_MANAGER_OVERLAYS`, the
-stage strips the devkit camera fragments from the work directory's copy of
+below), the carrier does not set its own `PLUGIN_MANAGER_OVERLAYS` and the
+carrier slot ships no dynamic overlay of its own, the stage strips the devkit
+camera fragments from the work directory's copy of
 the dynamic overlay and drops the camera-module overlays from the list. Each
 change is reported with a `devkit camera fragments: ` prefix, for example
 `removed fragment-camera... from <overlay> (carrier device tree in use)` and
@@ -385,7 +386,12 @@ reset a carrier's own camera setup. To keep the stock list and overlay, set
 your own list with `CARRIER_FV_PLUGIN_MANAGER_OVERLAYS`; the stage then
 reports `the carrier sets its own PLUGIN_MANAGER_OVERLAYS; its list and the
 stock dynamic overlay are used unchanged`. Without a carrier tree it prints
-`no carrier device tree in use; left unchanged`. The engine refuses, before
+`no carrier device tree in use; left unchanged`. A dynamic overlay in the
+carrier slot turns the strip off, because it carries the carrier's own camera
+setup: the stage leaves the list and the overlay unchanged and reports `the
+carrier ships its own <overlay>, which carries its camera setup; left
+unchanged`. "Its own" means the carrier's copy differs byte for byte from the
+BSP's; a copy identical to the BSP's is still stripped. The engine refuses, before
 any board contact, a strip that would leave a kept fragment pointing into a
 removed one, and a list or assignment it cannot read exactly (it names file,
 line and name).
