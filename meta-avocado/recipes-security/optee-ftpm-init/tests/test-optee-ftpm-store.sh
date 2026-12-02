@@ -181,11 +181,28 @@ grep -vE '^[[:space:]]*#' "$script" | grep -qx 'echo "OPTARGS=-f $TEE_STORE" > /
   && ok "the initrd hands the store to the real root's supplicant" || bad "no supplicant.env written for the real root"
 d=$here/../files/tee-supplicant-store.conf
 { grep -qx 'EnvironmentFile=-/run/optee-ftpm/supplicant.env' "$d" && grep -qx 'DefaultDependencies=no' "$d" \
-  && grep -qx 'Environment=OPTARGS=-f /run/teestore' "$d" \
+  && grep -qx 'Environment="OPTARGS=-f /run/teestore"' "$d" \
   && grep -qE '^Before=.*systemd-tpm2-setup-early\.service' "$d" && grep -qE '^Before=.*sysinit\.target' "$d"; } 2>/dev/null \
   && ok "the real root's supplicant reads the store option and starts ahead of the TPM units" || bad "tee-supplicant-store.conf missing or incomplete"
 { grep -q 'file://tee-supplicant-store.conf' "$recipe" && grep -q 'tee-supplicant.service.d/50-optee-ftpm-store.conf' "$recipe"; } \
   && ok "the recipe installs the store drop-in" || bad "recipe does not install tee-supplicant-store.conf"
+
+# systemd splits an unquoted Environment= value at spaces: OPTARGS=-f /run/teestore leaves OPTARGS=-f, the supplicant
+# exits with "option requires an argument -- 'f'", and the fTPM never gets storage. Let systemd's own parser judge the
+# drop-in (it names the rejected assignment) instead of matching the text.
+if command -v systemd-analyze >/dev/null 2>&1; then
+  r=$w/unitroot
+  mkdir -p "$r/usr/lib/systemd/system/tee-supplicant.service.d"
+  printf '[Service]\nExecStart=/bin/true $OPTARGS\n' >"$r/usr/lib/systemd/system/tee-supplicant.service"
+  cp "$d" "$r/usr/lib/systemd/system/tee-supplicant.service.d/50-optee-ftpm-store.conf"
+  if systemd-analyze verify --root="$r" tee-supplicant.service 2>&1 | grep -q 'Invalid environment assignment'; then
+    bad "systemd rejects part of the store drop-in's Environment= (unquoted space)"
+  else
+    ok "systemd parses the store drop-in's Environment= without rejecting it"
+  fi
+else
+  echo "  skip - systemd-analyze not installed, the Environment= parse check did not run"
+fi
 
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
