@@ -365,8 +365,9 @@ def read_cve_data(manifests, recipe_versions, stats, status="Unpatched", summary
                   alt_versions=None, compiled_sources=None):
     """The recipe -> CVEs map, and the Coverage the manifests give.
 
-    alt_versions is {recipe: versions} for the versions only an alternate
-    multiconfig built (read_alt_pkgdata). An entry at one of them is filed as an
+    alt_versions is {recipe: {version: package names}} for the versions only
+    an alternate multiconfig built (read_alt_pkgdata), or {recipe: versions}
+    where the names are unknown. An entry at one of them is filed as an
     alt_versions record of its recipe, never merged into the record of the
     version the default multiconfig built.
 
@@ -511,12 +512,40 @@ def read_cve_data(manifests, recipe_versions, stats, status="Unpatched", summary
         if alts:
             main["alt_versions"] = alts
         recipes[name] = main
-    # A recipe built at a second version whose entries listed nothing at this
-    # status reads as scanned and clean, which holds only if its default
-    # version was scanned.
-    for name in sorted((set(alt_versions) & coverage.assessed) - set(recipes)):
-        if coverage.version_state(name, None) != COVERAGE_SCANNED:
-            recipes[name] = _default_record(name, coverage, recipe_versions, alt_versions)
+    # A version of a recipe built at more than one that has no record reads as
+    # scanned and clean, which holds only if it was. So where its versions
+    # differ, each one that was not scanned gets a record saying so: the
+    # default's, or an alternate's the feed document left out. Where every
+    # version is in one state the recipe-level lists say it already
+    # (unscanned_recipes, no_cve_record_recipes).
+    for name in sorted(set(alt_versions) & coverage.seen):
+        # One record per build, not per version key: an entry names a build by
+        # PV, and its PKGV is a second key of the same build.
+        builds = [(_build_version(name, keys, coverage), keys)
+                  for keys in _alt_builds(alt_versions[name])]
+        states = {coverage.version_state(name, v) for v in [None] + [v for v, _k in builds]}
+        if len(states) == 1:
+            continue
+        record = recipes.get(name)
+        if record is None and coverage.version_state(name, None) != COVERAGE_SCANNED:
+            record = recipes[name] = _default_record(
+                name, coverage, recipe_versions, alt_versions)
+        listed = {a["version"] for a in (record or {}).get("alt_versions", [])}
+        added = []
+        for version, keys in builds:
+            if keys & listed:
+                continue
+            state = coverage.version_state(name, version)
+            if state != COVERAGE_SCANNED:
+                alt = _record(version, name in recipe_versions)
+                alt["coverage"] = state
+                added.append(alt)
+        if added:
+            if record is None:
+                record = recipes[name] = _default_record(
+                    name, coverage, recipe_versions, alt_versions)
+            record["alt_versions"] = sorted(record.get("alt_versions", []) + added,
+                                            key=lambda a: a["version"])
 
     for record in recipes.values():
         stats.cves += len(record["cves"])
@@ -527,10 +556,11 @@ def read_cve_data(manifests, recipe_versions, stats, status="Unpatched", summary
         if alts:
             stats.alt_recipes += 1
             stats.alt_cves += sum(len(a["cves"]) for a in alts)
-        if record.get("coverage") == COVERAGE_UNSCANNED:
-            stats.unscanned_versions += 1
-        elif record.get("coverage") == COVERAGE_NO_RECORD:
-            stats.no_cve_record_versions += 1
+        for each in [record] + alts:
+            if each.get("coverage") == COVERAGE_UNSCANNED:
+                stats.unscanned_versions += 1
+            elif each.get("coverage") == COVERAGE_NO_RECORD:
+                stats.no_cve_record_versions += 1
         for each in [record] + alts:
             for cve in each["cves"]:
                 if "scanner" in cve:
@@ -543,6 +573,40 @@ def read_cve_data(manifests, recipe_versions, stats, status="Unpatched", summary
 
     stats.recipes = len(recipes)
     return recipes, coverage
+
+def _alt_builds(versions):
+    """A recipe's alternate version keys, grouped by build. versions is
+    {version: package names} (read_alt_pkgdata), or a plain set when the names
+    are unknown. Two keys are PV and PKGV of one build where PKGV extends PV
+    by a source revision ("6.6.78+git0+abc" after "6.6.78+git", never
+    "2.10+git" or "2.1.1+git" after "2.1") or they name a common package; any
+    other key stands alone."""
+    names = versions if isinstance(versions, dict) else {v: () for v in versions}
+
+    def extends(pkgv, pv):
+        # The revision starts a "+" field or continues PV's own last one.
+        rest = pkgv[len(pv):] if pkgv.startswith(pv) else ""
+        return "+" in rest and (rest.startswith("+") or "+" in pv)
+
+    def one_build(a, b):
+        # Not by names alone: read_alt_pkgdata leaves both name lists empty
+        # where the default multiconfig took every name.
+        return extends(a, b) or extends(b, a) or bool(set(names[a]) & set(names[b]))
+
+    groups = []
+    for version in sorted(names):
+        joined = {version}
+        for group in [g for g in groups if any(one_build(version, v) for v in g)]:
+            groups.remove(group)
+            joined |= group
+        groups.append(joined)
+    return sorted(groups, key=min)
+
+def _build_version(name, keys, coverage):
+    """The version key a build's record goes under: the one an entry named,
+    else the lowest, PV wherever PKGV extends it."""
+    seen = sorted(v for v in keys if (name, v) in coverage.versions)
+    return (seen or sorted(keys))[0]
 
 def _default_record(name, coverage, recipe_versions, alt_versions):
     """The default version's record of a recipe no entry at that version listed
@@ -589,6 +653,30 @@ def stamp_recipe_versions(packages, recipes, alt_packages):
                 names = [n for n in by_recipe.get(recipe, ()) if n not in alt_names]
             for name in names:
                 packages[name]["recipe_version"] = version
+
+def version_gaps(report):
+    """(recipe, version, "default" or "alternate", coverage) for each version
+    record, the entry or one of its alt_versions, that carries "coverage":
+    what unscanned_versions and no_cve_record_versions count."""
+    gaps = []
+    for name, record in sorted(report["recipes"].items()):
+        for which, each in ([("default", record)]
+                            + [("alternate", a) for a in record.get("alt_versions", [])]):
+            if "coverage" in each:
+                gaps.append((name, each["version"], which, each["coverage"]))
+    return gaps
+
+def version_gaps_warning(report):
+    """The warning for version_gaps, naming each version, or None."""
+    gaps = version_gaps(report)
+    if not gaps:
+        return None
+    return ("%d version(s) of recipes built at more than one version were not "
+            "usably scanned (%s: no usable manifest entry; %s: matched no CVE "
+            "record): %s. Each one's record carries \"coverage\" and is not clean; "
+            "only that version's packages carry no recipe_version"
+            % (len(gaps), COVERAGE_UNSCANNED, COVERAGE_NO_RECORD,
+               ", ".join("%s %s (%s, %s)" % gap for gap in gaps)))
 
 REPORT_VERSION = "1"
 
@@ -773,7 +861,7 @@ def _assemble(manifests, packages, recipe_versions, alt_packages, stats, machine
               status, summary, compiled_sources=None):
     recipes, coverage = read_cve_data(
         manifests, recipe_versions, stats, status=status, summary=summary,
-        alt_versions={r: set(v) for r, v in alt_packages.items()},
+        alt_versions=alt_packages,
         compiled_sources=compiled_sources,
     )
     stamp_recipe_versions(packages, recipes, alt_packages)
@@ -786,7 +874,7 @@ def _assemble(manifests, packages, recipe_versions, alt_packages, stats, machine
     # entries at a version this build does not have, only unreadable ones, or
     # only issues of an unknown status.
     shipped = {p["recipe"] for p in packages.values()}
-    no_record = sorted(shipped & coverage.no_record)
+    no_record = sorted((shipped & coverage.no_record) - set(recipes))
     unscanned = sorted(shipped - coverage.no_record - coverage.assessed - set(recipes))
     stats.no_cve_record_recipes = len(no_record)
     stats.unscanned_recipes = len(unscanned)

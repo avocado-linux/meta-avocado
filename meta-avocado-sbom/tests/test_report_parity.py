@@ -253,7 +253,10 @@ class AltVersionsTests(unittest.TestCase):
             entry("linux-raspberrypi", ALT),
         ])
         doc, _ = self.build(scan)
-        self.assertNotIn("alt_versions", doc["recipes"]["linux-raspberrypi"])
+        # Scanned and matched no CVE record: said so, as for a default version.
+        self.assertEqual(doc["recipes"]["linux-raspberrypi"]["alt_versions"], [{
+            "version": ALT, "packaged": True, "cves": [], "coverage": "no-cve-record"}])
+        self.assertEqual(doc["counts"]["no_cve_record_versions"], 1)
         self.assertNotIn("recipe_version", doc["packages"]["kernel-module-foo-6.6.78"])
         self.assertEqual(binding_rules.verdict(doc, "kernel-module-foo-6.6.78"),
                          ("not_checked", "recipe-version-unmatched"))
@@ -305,6 +308,135 @@ class AltVersionsTests(unittest.TestCase):
         self.assertEqual(doc["counts"]["alt_cves"], 1)
         self.assertEqual(binding_rules.verdict(doc, "kernel-module-foo-6.12.87"),
                          ("not_checked", "recipe-version-unmatched"))
+
+    def test_an_alternate_the_feed_document_left_out_is_marked_unscanned(self):
+        # Its packages are in the feed, but no entry scanned its version.
+        for default, status in (([issue("CVE-2026-1")], "All"),
+                                ([issue("CVE-2026-1", "Patched", detail="fixed-version: 6.12.50")],
+                                 "Unpatched")):
+            with self.subTest(status=status):
+                scan = self.tree.manifest("left-out-" + status, [
+                    entry("linux-raspberrypi", DEFAULT, *default)])
+                doc, _ = self.build(scan, status=status)
+                kernel = doc["recipes"]["linux-raspberrypi"]
+                self.assertNotIn("coverage", kernel)
+                self.assertEqual(kernel["alt_versions"], [{
+                    "version": ALT, "packaged": True, "cves": [], "coverage": "unscanned"}])
+                self.assertEqual(doc["counts"]["unscanned_versions"], 1)
+                self.assertNotIn("recipe_version", doc["packages"]["kernel-module-foo-6.6.78"])
+                self.assertEqual(binding_rules.verdict(doc, "kernel-module-foo-6.6.78"),
+                                 ("not_checked", "recipe-version-unmatched"))
+
+    def test_a_missing_default_beside_a_quiet_alternate_is_not_a_no_record_recipe(self):
+        scan = self.tree.manifest("missing-default", [entry("linux-raspberrypi", ALT)])
+        doc, _ = self.build(scan)
+        kernel = doc["recipes"]["linux-raspberrypi"]
+        self.assertEqual(kernel["coverage"], "unscanned")
+        self.assertEqual([(a["version"], a["coverage"]) for a in kernel["alt_versions"]],
+                         [(ALT, "no-cve-record")])
+        self.assertNotIn("linux-raspberrypi", doc["no_cve_record_recipes"])
+        self.assertNotIn("linux-raspberrypi", doc["unscanned_recipes"])
+        self.assertEqual((doc["counts"]["unscanned_versions"],
+                          doc["counts"]["no_cve_record_versions"]), (1, 1))
+
+    def test_the_warning_names_each_version_that_was_not_scanned(self):
+        cases = (
+            # The default scanned and stamped, the alternate left out.
+            ("alt-gap", [entry("linux-raspberrypi", DEFAULT, issue("CVE-2026-1"))],
+             [("linux-raspberrypi", ALT, "alternate", "unscanned")]),
+            ("both-gaps", [entry("linux-raspberrypi", ALT)],
+             [("linux-raspberrypi", DEFAULT, "default", "unscanned"),
+              ("linux-raspberrypi", ALT, "alternate", "no-cve-record")]),
+            ("none", [entry("linux-raspberrypi", DEFAULT, issue("CVE-2026-1")),
+                      entry("linux-raspberrypi", ALT, issue("CVE-2026-3"))], []),
+        )
+        for label, entries, gaps in cases:
+            with self.subTest(label):
+                doc, _ = self.build(self.tree.manifest(label, entries))
+                self.assertEqual(report.version_gaps(doc), gaps)
+                counts = doc["counts"]
+                self.assertEqual(counts["unscanned_versions"] + counts["no_cve_record_versions"],
+                                 len(gaps))
+                warning = report.version_gaps_warning(doc)
+                if not gaps:
+                    self.assertIsNone(warning)
+                    continue
+                for name, version, which, state in gaps:
+                    self.assertIn("%s %s (%s, %s)" % (name, version, which, state), warning)
+                if label == "alt-gap":
+                    self.assertNotIn(DEFAULT, warning)
+                    self.assertEqual(doc["packages"]["kernel-module-foo-6.12.87"]["recipe_version"],
+                                     DEFAULT)
+
+    def test_an_alternate_whose_pkgv_extends_its_pv_is_one_build(self):
+        # An entry names the build by PV; its PKGV is a second key of the same
+        # build, never a second build left unscanned.
+        for name in ("kernel-image-image-6.6.78", "kernel-module-foo-6.6.78"):
+            self.tree.pkg(name, "linux-raspberrypi", ALT, pkgv=ALT + "0+abc", alt=True)
+        cases = (
+            ("clean", [entry("linux-raspberrypi", DEFAULT), entry("linux-raspberrypi", ALT)],
+             None),
+            ("listed", [entry("linux-raspberrypi", DEFAULT, issue("CVE-2026-1")),
+                        entry("linux-raspberrypi", ALT, issue("CVE-2026-3"))],
+             [(ALT, None)]),
+            ("default only", [entry("linux-raspberrypi", DEFAULT, issue("CVE-2026-1"))],
+             [(ALT, "unscanned")]),
+        )
+        for label, entries, alts in cases:
+            with self.subTest(label):
+                doc, _ = self.build(self.tree.manifest(label.replace(" ", "-"), entries))
+                kernel = doc["recipes"].get("linux-raspberrypi")
+                if alts is None:
+                    self.assertIsNone(kernel)
+                    self.assertIn("linux-raspberrypi", doc["no_cve_record_recipes"])
+                else:
+                    self.assertEqual([(a["version"], a.get("coverage"))
+                                      for a in kernel["alt_versions"]], alts)
+                self.assertEqual(doc["counts"]["unscanned_versions"],
+                                 1 if label == "default only" else 0)
+
+    def test_an_alternate_whose_names_the_default_took_is_still_one_build(self):
+        # Its PV and PKGV keys share no package name, both lists being empty.
+        self.assertEqual(report._alt_builds({"1.2": [], "1.2+git0+abc": []}),
+                         [{"1.2", "1.2+git0+abc"}])
+        self.assertEqual(report._alt_builds({"1.2+git": ["a"], "1.2+git0+abc": ["a"],
+                                             "1.3": []}),
+                         [{"1.2+git", "1.2+git0+abc"}, {"1.3"}])
+        self.assertEqual(report._alt_builds({"2.1": [], "2.10": [], "2.1.1": []}),
+                         [{"2.1"}, {"2.1.1"}, {"2.10"}])
+        # A revision on another upstream version never joins: the extension must
+        # start a "+" field or continue PV's own.
+        self.assertEqual(report._alt_builds({"2.1": [], "2.10+git0+abc": []}),
+                         [{"2.1"}, {"2.10+git0+abc"}])
+        self.assertEqual(report._alt_builds({"2.1": [], "2.1.1+git0+abc": []}),
+                         [{"2.1"}, {"2.1.1+git0+abc"}])
+        self.assertEqual(report._alt_builds({"6.6.78+git": [], "6.6.78+git0+abc": []}),
+                         [{"6.6.78+git", "6.6.78+git0+abc"}])
+        self.tree.pkg("libfoo", "foo", "2.0")
+        self.tree.pkg("libfoo", "foo", "2.1+git", pkgv="2.1+git0+abc", alt=True)
+        cases = (
+            ("listed", "All", [issue("CVE-2026-8")], [("2.1+git", None)]),
+            ("clean at the status", "Unpatched",
+             [issue("CVE-2026-8", "Patched", detail="fixed-version: 2.2")], []),
+        )
+        for label, status, alt_issues, alts in cases:
+            with self.subTest(label):
+                scan = self.tree.manifest("foo-" + label.replace(" ", "-"), [
+                    entry("foo", "2.0", issue("CVE-2026-7")),
+                    entry("foo", "2.1+git", *alt_issues),
+                ])
+                doc, _ = build_report([scan], [self.tree.machine], status=status,
+                                      alt_trees=[(self.tree.alt, {"foo"})])
+                self.assertEqual(doc["alt_packages"],
+                                 {"foo": {"2.1+git": [], "2.1+git0+abc": []}})
+                foo = doc["recipes"]["foo"]
+                self.assertEqual([(a["version"], a.get("coverage"))
+                                  for a in foo.get("alt_versions", [])], alts)
+                self.assertEqual((doc["counts"]["unscanned_versions"],
+                                  doc["counts"]["no_cve_record_versions"]), (0, 0))
+                again, _ = build_report_from_anchor([scan], round_trip(doc, self.root))
+                self.assertEqual(again["recipes"], doc["recipes"])
+                self.assertEqual(again["counts"], doc["counts"])
 
     def test_a_default_version_clean_at_the_status_binds_as_clean(self):
         scan = self.tree.manifest("clean-default", [

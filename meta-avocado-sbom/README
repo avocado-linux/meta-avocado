@@ -544,11 +544,14 @@ runtime package. Two different things land there:
                         a CVE in another manifest is in "recipes" instead
   alt_recipes           recipes with an "alt_versions" record, and alt_cves
                         the CVEs those records list
-  unscanned_versions    recipes built at a second version whose default
-                        version's record carries "coverage": "unscanned", and
-                        no_cve_record_versions those with "no-cve-record" (see
-                        the multi-kernel example below). The bitbake task warns
-                        on either
+  unscanned_versions    version records carrying "coverage": "unscanned",
+                        and no_cve_record_versions those with "no-cve-record",
+                        counting every version record of a recipe built at
+                        more than one version: the default's entry and each
+                        of its "alt_versions" (see the multi-kernel example
+                        below). The bitbake task warns on either, naming each
+                        such recipe and version and whether it is the default
+                        or an alternate
   stale_dropped         manifest entries discarded because no recipe in
                         pkgdata built that version. A recipe whose every entry
                         was dropped is in "unscanned_recipes": the scan says
@@ -650,6 +653,21 @@ unscanned_versions and no_cve_record_versions count them:
     "version": "6.12.87+git", "packaged": true, "cves": [],
     "coverage": "unscanned",
     "alt_versions": [ { "version": "6.6.78+git", "packaged": true, "cves": [ ... ] } ]
+  }
+
+An "alt_versions" record can carry "coverage" the same way. Where a recipe's
+versions differ in coverage, each alternate version the feed document left out,
+or whose entry matched no CVE record, gets a record with no CVEs and "coverage"
+"unscanned" or "no-cve-record". It is not scanned and clean: its packages carry
+no "recipe_version", and it counts in unscanned_versions or
+no_cve_record_versions as the default's would, while the default's packages
+keep theirs. Where every version of a recipe is in one state, the recipe-level
+lists say so instead (unscanned_recipes, no_cve_record_recipes):
+
+  "linux-raspberrypi": {
+    "version": "6.12.87+git", "packaged": true, "cves": [ ... ],
+    "alt_versions": [ { "version": "6.6.78+git", "packaged": true, "cves": [],
+                        "coverage": "unscanned" } ]
   }
 
 A name both multiconfigs package ("kernel", "kernel-dev") is the default's, as
