@@ -27,7 +27,7 @@ repos:
     url: https://github.com/avocado-linux/vendor-openembedded-core
     path: openembedded-core
     branch: wrynose-avocado
-    commit: b8f28334e0815b78d9e6811665b7e66627b8c900
+    commit: b8f9cea64d2b561cfbf66e52eab46bd52fad4349
     layers:
       meta:
 
