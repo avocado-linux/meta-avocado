@@ -44,6 +44,13 @@ IMAGE_SPDX_TASKS = {"wrynose": "do_create_recipe_spdx do_create_spdx do_create_p
 
 SSTATETASKS = "do_populate_sysroot do_package do_packagedata do_package_write_rpm " + \
     IMAGE_SPDX_TASKS
+# Restored from sstate as well (deploy.bbclass, image.bbclass), but never
+# staged into a sysroot.
+DEPLOY_SSTATETASKS = ("do_deploy", "do_image_complete")
+# The packages packagegroup-avocado-extra installs whose do_compile waits for
+# an image's or a recipe's deploy.
+IMAGE_PACKAGES = ("avocado-img-bootfiles", "avocado-img-rootfs", "avocado-img-initramfs",
+                  "avocado-img-var")
 # BASE_DEFAULT_DEPS: the cross compiler, its libraries and the libc, staged for
 # every target recipe that does not set INHIBIT_DEFAULT_DEPS.
 DEFAULT_DEPS = ("gcc-cross", "libgcc", "glibc")
@@ -138,6 +145,7 @@ class Graph:
     def __init__(self):
         self.deps = {}
         self.noexec = set()
+        self.nostamp = set()
         # tid -> (recrdeptask task names, recideptask tid or None)
         self.recursive = {}
 
@@ -159,13 +167,14 @@ class Graph:
                  *["%s:do_populate_sysroot" % dep for dep in write_depends])
         self.add_each(pn + ":do_package_write_rpm", rdepends, "do_packagedata")
 
-    def target(self, pn, depends=(), compiled=False, rdepends=(), write_depends=()):
+    def target(self, pn, depends=(), compiled=False, rdepends=(), write_depends=(),
+               default_deps=True):
         dep_sysroots = ["%s:do_populate_sysroot" % dep for dep in depends]
         self.add(pn + ":do_fetch")
         self.add(pn + ":do_unpack", pn + ":do_fetch")
         self.add(pn + ":do_patch", pn + ":do_unpack")
         self.add(pn + ":do_prepare_recipe_sysroot", pn + ":do_fetch",
-                 "gcc-cross:do_populate_sysroot", *dep_sysroots)
+                 *(default_sysroots() if default_deps else []), *dep_sysroots)
         self.add(pn + ":do_configure", pn + ":do_patch", pn + ":do_prepare_recipe_sysroot")
         self.add(pn + ":do_compile", pn + ":do_configure")
         self.add(pn + ":do_install", pn + ":do_compile")
@@ -190,14 +199,19 @@ class Graph:
             self.add_each(pn + ":do_create_package_spdx", rdepends, "do_create_spdx")
             self.add(pn + ":do_build", pn + ":do_create_package_spdx")
 
-    def image(self, pn, installs):
-        # A packages-only image: do_rootfs[recrdeptask] (image.bbclass,
-        # rootfs_rpm.bbclass) over what it installs, and do_build[rdeptask].
+    def image(self, pn, installs, packages_only=True):
+        # do_rootfs[recrdeptask] (image.bbclass, rootfs_rpm.bbclass) over what
+        # it installs, and do_build[rdeptask]. An image's SPDX tasks follow
+        # only its noexec fetch-to-install chain, never do_rootfs; left out.
         self.add(pn + ":do_rootfs")
         self.add_each(pn + ":do_rootfs", installs, "do_packagedata")
         self.add_each(pn + ":do_rootfs", installs, "do_package_write_rpm")
         self.recursive[pn + ":do_rootfs"] = (("do_packagedata", "do_package_write_rpm"), None)
-        self.add(pn + ":do_image_complete", pn + ":do_rootfs")
+        if packages_only:
+            self.add(pn + ":do_image_complete", pn + ":do_rootfs")
+        else:
+            self.add(pn + ":do_image", pn + ":do_rootfs")
+            self.add(pn + ":do_image_complete", pn + ":do_image")
         self.add(pn + ":do_build", pn + ":do_image_complete")
         self.add_each(pn + ":do_build", installs, "do_package_write_rpm")
 
@@ -274,18 +288,27 @@ def aggregator_spdx(g, pn):
 
 def feed_graph():
     """A feed: avocado-distro builds avocado-core (one package recipe, foo, and
-    the kernel), avocado-stone, whose bundle follows the kernel's deploy, and
-    the packages-only image avocado-pkg-extra; avocado-stone's and
-    avocado-distro's do_populate_sysroot are noexec. The image installs
+    the kernel), avocado-stone, whose bundle follows the kernel's deploy and
+    the images, the rootfs and initramfs images (both installing foo), and the
+    packages-only image avocado-pkg-extra; avocado-stone's and avocado-distro's
+    do_populate_sysroot are noexec. The image installs
     packagegroup-avocado-extra, which installs systemd, whose packaging runs
-    qemuwrapper-cross (PACKAGE_WRITE_DEPS), and avocado-hitl, which installs
-    nfs-utils, which installs rpcbind; both build against libtirpc."""
+    qemuwrapper-cross (PACKAGE_WRITE_DEPS), avocado-hitl, which installs
+    nfs-utils, which installs rpcbind (both build against libtirpc), and the
+    image packages, whose do_compile waits for an image or a deploy:
+    avocado-img-rootfs and -initramfs for their image's do_image_complete,
+    avocado-img-var for avocado-image-var's do_deploy (package-image.bbclass),
+    and avocado-img-bootfiles for avocado-stone's and the kernel's do_deploy.
+    avocado-core's do_compile waits for avocado-runtime's, which installs the
+    rootfs, initramfs and bootfiles packages."""
     g = Graph()
     for pn in DEFAULT_DEPS:
         g.native(pn)
     g.native("git-native")
     g.native("bar-native")
     g.native("kmod-native")
+    g.native("btrfs-tools-native")
+    g.native("stone-native")
     g.native("python3-native")
     g.native("python3-sbom-cve-check-native", ["python3-native"])
     g.native("db-native", fetch_depends=["git-native:do_populate_sysroot"])
@@ -296,33 +319,75 @@ def feed_graph():
     g.target("nfs-utils", ["libtirpc"], rdepends=["rpcbind"])
     g.target("qemuwrapper-cross")
     g.target("systemd", write_depends=["qemuwrapper-cross"])
-    for pn, rdepends in (("avocado-hitl", ["nfs-utils"]),
-                         ("packagegroup-avocado-extra", ["avocado-hitl", "systemd"])):
-        g.packagegroup(pn, rdepends, packagegroup_has_spdx(pn))
-    g.image("avocado-pkg-extra", ["packagegroup-avocado-extra"])
     g.add("linux-yocto:do_deploy", "linux-yocto:do_install")
     g.add("linux-yocto:do_build", "linux-yocto:do_deploy")
-    g.add("avocado-core:do_populate_sysroot")
+    for pn in ("avocado-image-rootfs", "avocado-image-initramfs"):
+        g.add(pn + ":do_prepare_recipe_sysroot", *default_sysroots())
+        g.add(pn + ":do_rootfs", pn + ":do_prepare_recipe_sysroot")
+        g.image(pn, ["foo"], packages_only=False)
+    g.target("avocado-image-var", ["btrfs-tools-native"])
+    g.add("avocado-image-var:do_deploy", "avocado-image-var:do_compile")
+    for pn, dep in (("avocado-img-rootfs", "avocado-image-rootfs:do_image_complete"),
+                    ("avocado-img-initramfs", "avocado-image-initramfs:do_image_complete"),
+                    ("avocado-img-var", "avocado-image-var:do_deploy")):
+        g.target(pn)
+        g.add(pn + ":do_compile", dep)
+    g.target("avocado-img-bootfiles", default_deps=False)
+    g.add("avocado-img-bootfiles:do_compile", "avocado-stone:do_deploy", "linux-yocto:do_deploy")
+    g.add("avocado-img-bootfiles:do_collect_artifacts", "avocado-img-bootfiles:do_compile")
+    g.add("avocado-img-bootfiles:do_install", "avocado-img-bootfiles:do_collect_artifacts")
+    for pn, rdepends in (("avocado-hitl", ["nfs-utils"]),
+                         ("packagegroup-avocado-extra",
+                          ["avocado-hitl", "systemd"] + list(IMAGE_PACKAGES))):
+        g.packagegroup(pn, rdepends, packagegroup_has_spdx(pn))
+    g.image("avocado-pkg-extra", ["packagegroup-avocado-extra"])
+    g.target("avocado-runtime",
+             rdepends=["avocado-img-rootfs", "avocado-img-initramfs", "avocado-img-bootfiles"])
+    g.add("avocado-core:do_prepare_recipe_sysroot", *default_sysroots())
+    g.add("avocado-core:do_configure", "avocado-core:do_prepare_recipe_sysroot")
+    g.add("avocado-core:do_compile", "avocado-core:do_configure", "avocado-runtime:do_compile")
+    g.add("avocado-core:do_install", "avocado-core:do_compile")
+    g.add("avocado-core:do_populate_sysroot", "avocado-core:do_install")
+    g.add("avocado-core:do_package", "avocado-core:do_install")
+    g.add("avocado-core:do_packagedata", "avocado-core:do_package")
     g.add("avocado-core:do_build", "avocado-core:do_populate_sysroot",
           "foo:do_package_write_rpm", "linux-yocto:do_package_write_rpm")
-    g.add("avocado-stone:do_compile", "linux-yocto:do_deploy")
+    g.add("avocado-stone:do_fetch")
+    g.add("avocado-stone:do_unpack", "avocado-stone:do_fetch")
+    g.add("avocado-stone:do_patch", "avocado-stone:do_unpack")
+    g.add("avocado-stone:do_prepare_recipe_sysroot", "avocado-stone:do_fetch",
+          *default_sysroots(), "stone-native:do_populate_sysroot",
+          "avocado-img-var:do_populate_sysroot", "avocado-img-rootfs:do_populate_sysroot")
+    g.add("avocado-stone:do_configure", "avocado-stone:do_patch",
+          "avocado-stone:do_prepare_recipe_sysroot")
+    g.add("avocado-stone:do_compile", "avocado-stone:do_configure", "avocado-core:do_compile",
+          "avocado-image-initramfs:do_image_complete", "avocado-image-rootfs:do_image_complete",
+          "avocado-image-var:do_deploy", "linux-yocto:do_deploy")
     g.add("avocado-stone:do_deploy", "avocado-stone:do_compile")
+    g.add("avocado-stone:do_stone_validate", "avocado-stone:do_deploy",
+          "stone-native:do_populate_sysroot")
+    g.add("avocado-stone:do_stone_bundle", "avocado-stone:do_stone_validate",
+          "stone-native:do_populate_sysroot")
     g.add("avocado-stone:do_populate_sysroot", "avocado-stone:do_compile")
     g.add("avocado-stone:do_build", "avocado-stone:do_populate_sysroot",
-          "avocado-stone:do_deploy")
+          "avocado-stone:do_deploy", "avocado-stone:do_stone_bundle")
     g.add("avocado-distro:do_prepare_recipe_sysroot",
           *([] if inhibits_default_deps("avocado-distro") else default_sysroots()))
     g.add("avocado-distro:do_configure", "avocado-distro:do_prepare_recipe_sysroot")
     g.add("avocado-distro:do_multikernel_merge", "avocado-distro:do_configure")
     g.add("avocado-distro:do_compile", "avocado-distro:do_configure",
           "avocado-distro:do_multikernel_merge", "avocado-core:do_build",
-          "avocado-stone:do_build", "avocado-pkg-extra:do_build")
+          "avocado-stone:do_build", "avocado-pkg-extra:do_build",
+          "avocado-image-rootfs:do_build", "avocado-image-initramfs:do_build")
     g.add("avocado-distro:do_install", "avocado-distro:do_compile")
     g.add("avocado-distro:do_populate_sysroot", "avocado-distro:do_install")
     g.add("avocado-distro:do_build", "avocado-distro:do_compile",
           "avocado-distro:do_populate_sysroot")
     g.noexec |= {"avocado-distro:do_populate_sysroot", "avocado-stone:do_populate_sysroot"}
-    for pn in ("avocado-distro", "avocado-stone"):
+    g.nostamp |= {"avocado-stone:do_deploy", "avocado-stone:do_stone_validate",
+                  "avocado-stone:do_stone_bundle", "avocado-core:do_build",
+                  "avocado-distro:do_compile", "avocado-distro:do_build"}
+    for pn in ("avocado-distro", "avocado-stone", "avocado-core"):
         aggregator_spdx(g, pn)
     return g
 
@@ -348,6 +413,8 @@ def add_recipe(g, d):
     for (task, flag), value in d.flags.items():
         if flag == "depends":
             g.add(PN + ":" + task, *[tid(dep) for dep in value.split()])
+        if flag == "nostamp" and value == "1":
+            g.nostamp.add(PN + ":" + task)
     # bitbake pools the mcdepends of every recipe in a multiconfig's task data
     # (taskdata.py add_mcdepends) and gives each task that has the flag the
     # whole pool (runqueue.py add_mc_dependencies), before any recursion.
@@ -411,16 +478,43 @@ def resolve_recursive(g):
                 changed = True
 
 
-def scheduled(g):
-    """The tasks 'bitbake avocado-cve-report' keeps: what its do_build reaches."""
+def scheduled(g, avoiding=()):
+    """The tasks 'bitbake avocado-cve-report' keeps: what its do_build reaches
+    (without passing through any task in AVOIDING)."""
     keep = {PN + ":do_build"}
     todo = [PN + ":do_build"]
     while todo:
         for dep in g.deps[todo.pop()]:
-            if dep not in keep:
+            if dep not in keep and dep not in avoiding:
                 keep.add(dep)
                 todo.append(dep)
     return keep
+
+
+def warm_run(g):
+    """The tasks the report run executes on a tree whose sstate holds every
+    earlier result, without hash equivalence: bitbake restores an sstate task
+    whose hash it finds, and then needs none of its dependencies. A nostamp
+    task's hash carries a new taint on every run (siggen.py), and so does the
+    hash of every task that depends on it, so none of them is ever found."""
+    tainted = {}
+
+    def is_tainted(tid):
+        if tid not in tainted:
+            tainted[tid] = False
+            tainted[tid] = tid in g.nostamp or any(is_tainted(dep) for dep in g.deps[tid])
+        return tainted[tid]
+
+    restorable = set(SSTATETASKS.split()) | set(DEPLOY_SSTATETASKS)
+    run, todo = set(), [PN + ":do_build"]
+    while todo:
+        tid = todo.pop()
+        if tid in run:
+            continue
+        run.add(tid)
+        todo.extend(dep for dep in g.deps[tid]
+                    if not (dep.rsplit(":", 1)[1] in restorable and not is_tainted(dep)))
+    return run
 
 
 def taskdepdata(g, task):
@@ -625,7 +719,8 @@ class FeedSysrootTests(unittest.TestCase):
                 # Nor the cross toolchain and libc a recipe's default
                 # dependencies stage.
                 self.assertFalse({"avocado-distro", "avocado-core", "avocado-stone", "foo",
-                                  "linux-yocto", *DEFAULT_DEPS} & set(self.sysroot(d)))
+                                  "linux-yocto", "avocado-image-var", "avocado-runtime",
+                                  *IMAGE_PACKAGES, *DEFAULT_DEPS} & set(self.sysroot(d)))
 
 
 def merge_wiring(d):
@@ -691,6 +786,13 @@ class FeedScheduleTests(unittest.TestCase):
     # and qemuwrapper-cross only runs in systemd's packaging.
     RUNTIME_ONLY = ("nfs-utils", "rpcbind", "libtirpc", "qemuwrapper-cross")
     DOCUMENT_TASK = {"wrynose": "do_create_recipe_spdx", "scarthgap": "do_create_spdx"}[LINE]
+    BUILT_FOR_IMAGE_PACKAGES = {
+        "scarthgap": {"avocado-image-rootfs:do_image_complete",
+                      "avocado-image-initramfs:do_image_complete",
+                      "avocado-image-var:do_deploy", "avocado-stone:do_deploy",
+                      "linux-yocto:do_deploy"},
+        "wrynose": set()}[LINE]
+    IMAGE_TASKS = ("do_rootfs", "do_image", "do_image_complete", "do_deploy")
 
     def setUp(self):
         self.d = recipe_flags(**feed_values())
@@ -745,18 +847,71 @@ class FeedScheduleTests(unittest.TestCase):
             self.assertIn("foo:do_compile", self.kept)
 
     def test_the_targets_own_tasks_are_not_scheduled(self):
-        for tid in ("avocado-distro:do_build", "avocado-distro:do_compile",
-                    "avocado-distro:do_create_spdx", "avocado-core:do_build",
-                    "avocado-stone:do_build", "avocado-stone:do_deploy",
-                    "avocado-stone:do_compile", "avocado-stone:do_create_spdx",
-                    "foo:do_build", "foo:do_package_write_rpm", "linux-yocto:do_deploy",
+        # No task of a feed target but wrynose's recipe-level SPDX task, which
+        # follows no build, no recipe's do_build, and none of the stone tasks,
+        # which bundle the images.
+        targets = feed_values()["AVOCADO_FEED_SBOM_TARGETS"].split()
+        self.assertEqual({t for t in self.kept if t.rsplit(":", 1)[0] in targets},
+                         {pn + ":do_create_recipe_spdx" for pn in targets}
+                         if LINE == "wrynose" else set())
+        self.assertEqual({t for t in self.kept if t.endswith(":do_build")}, {PN + ":do_build"})
+        for tid in ("avocado-stone:do_stone_validate", "avocado-stone:do_stone_bundle",
+                    "avocado-stone:do_populate_sysroot", "avocado-stone:do_create_spdx",
                     "avocado-pkg-extra:do_rootfs", PN + ":do_feed_targets"):
             self.assertNotIn(tid, self.kept)
         # scarthgap's build SPDX task follows each recipe's build.
         if LINE == "wrynose":
             self.assertNotIn("qemuwrapper-cross:do_populate_sysroot", self.kept)
-        # Following run-time dependencies packages nothing.
-        self.assertFalse({t for t in self.kept if t.endswith(":do_package_write_rpm")})
+        # Following run-time dependencies packages nothing: a package is
+        # written only for an image's do_rootfs, which an image package's
+        # build waits for (below).
+        rootfs = {t for t in self.kept if t.endswith(":do_rootfs")}
+        packaged = {t for t in self.kept if t.endswith(":do_package_write_rpm")}
+        self.assertEqual(bool(packaged), LINE == "scarthgap")
+        self.assertFalse(packaged & scheduled(self.g, avoiding=rootfs))
+
+    def test_image_and_deploy_tasks_come_only_from_an_image_packages_build(self):
+        # On scarthgap the feed asks for each image package's do_create_spdx,
+        # which follows its build, whose do_compile waits for an image's
+        # do_image_complete or a do_deploy: avocado-stone's among them.
+        # wrynose asks for their recipe-level task only.
+        reached = {t for t in self.kept if t.rsplit(":", 1)[1] in DEPLOY_SSTATETASKS}
+        self.assertEqual(reached, self.BUILT_FOR_IMAGE_PACKAGES)
+        compiles = {pn + ":do_compile" for pn in IMAGE_PACKAGES}
+        if LINE == "scarthgap":
+            self.assertLessEqual(compiles, self.kept)
+        else:
+            self.assertFalse(compiles & self.kept)
+        # Through nothing else.
+        self.assertFalse({t for t in scheduled(self.g, avoiding=compiles)
+                          if t.rsplit(":", 1)[1] in self.IMAGE_TASKS})
+
+    def test_a_warm_tree_restores_them_all_but_avocado_stones_deploy(self):
+        # Each is an sstate task (OeCoreTaskOrderTests) and restores on a tree
+        # whose sstate holds the feed build. avocado-stone's do_deploy is
+        # nostamp, so it runs in every report run, as in every feed build, and
+        # with it the tasks between it and the feed task waiting for
+        # avocado-img-bootfiles' documents: that build, and the package SPDX
+        # task of each recipe installing it. In a new build directory its
+        # do_compile and that task's own build chain (avocado-core's and
+        # avocado-runtime's do_compile, all empty) run too. Hash equivalence
+        # restores avocado-img-bootfiles' tasks once the deploy's output
+        # matches the last run's. db-native's fetch is the scanner database's.
+        run = warm_run(self.g)
+        image = {t for t in run if t.rsplit(":", 1)[1] in self.IMAGE_TASKS + (
+            "do_package_write_rpm", "do_build", "do_stone_validate", "do_stone_bundle")}
+        self.assertEqual(image - {PN + ":do_build"},
+                         {"avocado-stone:do_deploy"} if LINE == "scarthgap" else set())
+        self.assertEqual({t.rsplit(":", 1)[0] for t in run} - {PN, "db-native"},
+                         {"avocado-stone", "avocado-core", "avocado-runtime",
+                          "avocado-img-bootfiles", "packagegroup-avocado-extra"}
+                         if LINE == "scarthgap" else set())
+        self.assertEqual({t for t in run if t.rsplit(":", 1)[1] in IMAGE_SPDX_TASKS.split()},
+                         {"avocado-img-bootfiles:do_create_spdx",
+                          "avocado-img-bootfiles:do_create_package_spdx",
+                          "avocado-runtime:do_create_package_spdx",
+                          "packagegroup-avocado-extra:do_create_package_spdx"}
+                         if LINE == "scarthgap" else set())
 
     def test_a_meta_target_with_a_build_spdx_task_ships_no_spdx_on_scarthgap(self):
         # On scarthgap the feed asks for every recipe's build SPDX task, and a
@@ -773,6 +928,54 @@ class FeedScheduleTests(unittest.TestCase):
         missed = {t.rsplit(":", 1)[0] for t in self.kept - {PN + ":do_feed_builds"} - wide}
         self.assertEqual(missed, set(self.RUNTIME_ONLY) if LINE == "wrynose"
                          else {"qemuwrapper-cross"})
+
+
+def layer_file(pattern):
+    paths = list(LAYERS.glob(pattern))
+    assert len(paths) == 1, (pattern, paths)
+    return paths[0].read_text()
+
+
+class FixtureRecipeTests(unittest.TestCase):
+    """The image packages and avocado-stone in the fixture, as their recipes
+    declare them."""
+
+    def test_the_image_packages_are_in_the_feed_and_wait_for_images_and_deploys(self):
+        extra = layer_file("*/recipes-avocado/packagegroups/packagegroup-avocado-extra.bb")
+        for pn in IMAGE_PACKAGES:
+            self.assertRegex(extra, r"(?m)^  %s \\$" % pn)
+        bootfiles = layer_file("*/recipes-avocado/packages/avocado-img-bootfiles.bb")
+        for dep in ("avocado-stone:do_deploy", "virtual/kernel:do_deploy"):
+            self.assertRegex(bootfiles, r'(?m)^do_compile\[depends\] \+= "%s"$' % dep)
+        self.assertRegex(bootfiles, r"(?m)^addtask collect_artifacts after do_compile "
+                                    r"before do_install$")
+        self.assertRegex(bootfiles, r'(?m)^INHIBIT_DEFAULT_DEPS = "1"$')
+        cls = layer_file("*/classes/package-image.bbclass")
+        self.assertRegex(cls, r'(?m)^AVOCADO_PKG_IMG_DEPTASK \?= "do_image_complete"$')
+        self.assertIn("d.setVarFlag('do_compile', 'depends', d.getVar('AVOCADO_PKG_IMG_RECIPE') "
+                      "+ \":\" + d.getVar('AVOCADO_PKG_IMG_DEPTASK'))", cls)
+        for pn, image, deptask in (("avocado-img-rootfs", "avocado-image-rootfs", None),
+                                   ("avocado-img-initramfs", "avocado-image-initramfs", None),
+                                   ("avocado-img-var", "avocado-image-var", "do_deploy")):
+            text = layer_file("*/recipes-avocado/packages/%s.bb" % pn)
+            self.assertRegex(text, r'(?m)^AVOCADO_PKG_IMG_RECIPE = "%s"$' % image)
+            self.assertRegex(text, r"(?m)^inherit package-image$")
+            if deptask:
+                self.assertRegex(text, r'(?m)^AVOCADO_PKG_IMG_DEPTASK = "%s"$' % deptask)
+            else:
+                self.assertNotIn("AVOCADO_PKG_IMG_DEPTASK", text)
+
+    def test_avocado_stones_deploy_waits_for_the_images_and_is_nostamp(self):
+        stone = layer_file("*/recipes-avocado/distro/avocado-stone.bb")
+        for dep in ("avocado-core:do_compile", "avocado-image-initramfs:do_image_complete",
+                    "avocado-image-rootfs:do_image_complete", "avocado-image-var:do_deploy",
+                    "virtual/kernel:do_deploy"):
+            self.assertRegex(stone, r'(?m)^do_compile\[depends\] \+= "%s"$' % dep)
+        self.assertRegex(stone, r"(?m)^addtask deploy after do_compile before do_build$")
+        for task in ("do_deploy", "do_stone_validate", "do_stone_bundle"):
+            self.assertRegex(stone, r'(?m)^%s\[nostamp\] = "1"$' % task)
+        core = layer_file("*/recipes-avocado/distro/avocado-core.bb")
+        self.assertRegex(core, r'(?m)^do_compile\[depends\] \+= "avocado-runtime:do_compile"$')
 
 
 @unittest.skipUnless(oe_meta(), "OE_CORE_LIB not set")
@@ -792,6 +995,11 @@ class OeCoreTaskOrderTests(unittest.TestCase):
     def test_the_spdx_tasks_are_sstate_tasks_and_stop_the_sysroot_walk(self):
         text = (oe_meta() / "classes" / "create-spdx-3.0.bbclass").read_text()
         for task in IMAGE_SPDX_TASKS.split():
+            self.assertRegex(text, r'(?m)^SSTATETASKS \+= "%s"$' % task)
+
+    def test_deploy_and_image_completion_are_sstate_tasks(self):
+        for path, task in (("deploy.bbclass", "do_deploy"), ("image.bbclass", "do_image_complete")):
+            text = (oe_meta() / "classes-recipe" / path).read_text()
             self.assertRegex(text, r'(?m)^SSTATETASKS \+= "%s"$' % task)
 
     def test_a_task_with_a_sysroot_dependency_runs_extend_recipe_sysroot(self):
