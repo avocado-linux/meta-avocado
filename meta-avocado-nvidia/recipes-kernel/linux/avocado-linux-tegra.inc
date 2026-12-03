@@ -55,12 +55,21 @@ require recipes-kernel/linux/avocado-kernel-modules-packagegroup.inc
 # probe for DFU/recovery. Versioned with ${KERNEL_VERSION} so dnf resolves to
 # this kernel's module RPMs rather than NVR-tie-breaking across a multi-kernel
 # feed -- which now holds four kernels per machine, not two.
+#
+# Both TPM paths are here because cryptsetup-var seals /var to /dev/tpm0 from
+# the initramfs: tpm-ftpm-tee for the OP-TEE fTPM the devkits use, and
+# tpm-tis-spi plus its SPI controller (spi-tegra114) for carriers with a
+# discrete SPI TPM 2.0. Without the latter a carrier's TPM only appears after
+# switch-root, so /var is enrolled with the recovery key alone. On a board with
+# no SPI TPM node neither module binds anything.
 RDEPENDS:packagegroup-avocado-initramfs-modules:append = " \
     kernel-module-nvme-${KERNEL_VERSION} \
     kernel-module-pcie-tegra194-${KERNEL_VERSION} \
     kernel-module-phy-tegra194-p2u-${KERNEL_VERSION} \
     kernel-module-tegra-xudc-${KERNEL_VERSION} \
     kernel-module-tpm-ftpm-tee-${KERNEL_VERSION} \
+    kernel-module-spi-tegra114-${KERNEL_VERSION} \
+    kernel-module-tpm-tis-spi-${KERNEL_VERSION} \
     kernel-module-dm-mod-${KERNEL_VERSION} \
     kernel-module-dm-crypt-${KERNEL_VERSION} \
 "

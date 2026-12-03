@@ -30,6 +30,11 @@ KERNEL_FEATURES:append:tegra = " avocado-phy-builtin.scc"
 # RT branch carries no fix of its own.
 SRC_URI += " file://0001-spi-tegra114-keep-software-CS-across-a-multi-message-.patch"
 
+# Tegra264 UARTs: tegra-kernel-cache's upstream amba-pl011 support matches
+# peripheral ID 0x0006b011, but the L4T device trees these kernels boot pin
+# 0x00051011, so the UARTs never bind (no /dev/ttyAMA*). Match both.
+SRC_URI += " file://0002-serial-amba-pl011-match-the-L4T-device-tree-ID-of-the-Tegra264-UART.patch"
+
 # NVIDIA's AQR113C wake commit (get_wol/set_wol) lands its two table lines in
 # the AQR111B0 phy_driver entry once the Tegra patch series is applied, so the
 # 10G port's PHY has no get_wol and ethtool reports "Supports Wake-on: d". The
