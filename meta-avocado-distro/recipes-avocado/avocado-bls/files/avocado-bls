@@ -30,8 +30,20 @@ die() {
 
 # The running OS's build id. Also the value baked into the .osrel of the UKI
 # that booted it, which is the link this script relies on.
+#
+# In the initrd, /etc/os-release is the initramfs's own file and carries the
+# initramfs's own build id, which no UKI embeds. The rootfs being booted is
+# mounted at /sysroot, so read its identity there, as avocadoctl does.
 running_build_id() {
-  for f in /etc/os-release /usr/lib/os-release; do
+  # Empty on a device; the host test points it at a fixture tree, since there
+  # is no initrd to run in.
+  ROOT="${AVOCADO_BLS_ROOT:-}"
+  if [ -f "$ROOT/etc/initrd-release" ]; then
+    files="$ROOT/sysroot/etc/os-release $ROOT/sysroot/usr/lib/os-release"
+  else
+    files="$ROOT/etc/os-release $ROOT/usr/lib/os-release"
+  fi
+  for f in $files; do
     [ -f "$f" ] || continue
     id=$(sed -n 's/^AVOCADO_OS_BUILD_ID=//p' "$f" | tr -d '"' | head -n 1)
     [ -n "$id" ] && {
