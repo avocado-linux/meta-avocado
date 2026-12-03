@@ -281,3 +281,6 @@ jobs:
       - name: QEMU machine runner
         shell: bash
         run: bash meta-avocado-qemu/scripts/tests/test-run-qemu.sh
+      - name: avocado-bls reads the rootfs build id in the initrd
+        shell: bash
+        run: bash meta-avocado-distro/recipes-avocado/avocado-bls/tests/test-running-build-id.sh
