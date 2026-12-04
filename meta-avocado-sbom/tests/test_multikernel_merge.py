@@ -428,6 +428,30 @@ class MergeListTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("have the same name-version-release but differ", result.stderr)
 
+    def adopting_marker(self):
+        return os.path.join(self.deploy, "avocado-multikernel", "%s-adopting" % MC)
+
+    def test_an_interrupted_first_merge_resumes_adopting(self):
+        # It recorded one copy and stopped: the retry still adopts the rest.
+        self.build_trees()
+        os.makedirs(os.path.dirname(self.adopting_marker()), exist_ok=True)
+        with open(os.path.join(self.deploy, "avocado-multikernel", "%s-copied.txt" % MC),
+                  "w") as f:
+            f.write("rpm/%s/earlier.rpm\n" % ARCH)
+        open(self.adopting_marker(), "w").close()
+        self.feed_kernel(epoch=2)
+        self.merge()
+        self.assert_feed_serves_the_alt_kernel()
+        self.assertIn("rpm/%s" % self.KERNEL_REL, self.recorded())
+        self.assertFalse(os.path.exists(self.adopting_marker()))
+
+    def test_a_failed_first_merge_keeps_adopting_for_its_retry(self):
+        self.build_trees()
+        self.default_manifest(KERNEL, self.KERNEL_REL)
+        self.feed_kernel(epoch=2)
+        self.assertNotEqual(self.merge(check=False).returncode, 0)
+        self.assertTrue(os.path.exists(self.adopting_marker()))
+
     def test_a_first_merge_does_not_adopt_what_another_multiconfig_copied(self):
         self.build_trees()
         self.feed_kernel(epoch=2)
