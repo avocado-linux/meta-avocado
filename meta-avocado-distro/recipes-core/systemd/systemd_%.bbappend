@@ -34,4 +34,15 @@ do_install:append () {
     ln -sf /dev/null ${D}${sysconfdir}/systemd/system/systemd-sysext-initrd.service
     ln -sf /dev/null ${D}${sysconfdir}/systemd/system/systemd-confext.socket
     ln -sf /dev/null ${D}${sysconfdir}/systemd/system/systemd-confext.service
+
+    # Mask systemd-machine-id-commit.service. The root filesystem is
+    # read-only, so PID 1 bind-mounts a transient /etc/machine-id from /run.
+    # Once avocadoctl merges the confexts, /etc is an overlay with an
+    # ephemeral upper layer, so the unit's ConditionPathIsReadWrite=/etc
+    # holds: it writes the ID into that upper layer and drops the bind mount.
+    # The next extension refresh discards the upper layer and leaves
+    # /etc/machine-id empty until reboot (journalctl finds no journal, and
+    # networkd cannot build a DHCPv6 DUID). /etc cannot persist the ID here,
+    # so there is nothing for the unit to commit.
+    ln -sf /dev/null ${D}${sysconfdir}/systemd/system/systemd-machine-id-commit.service
 }
