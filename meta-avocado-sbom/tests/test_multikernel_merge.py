@@ -131,11 +131,21 @@ class MergeListTests(unittest.TestCase):
             "DEPLOY_DIR_RPM": self.feed,
             "PKGDATA_DIR": os.path.join(tmp, "pkgdata", "jetson"),
             "AVOCADO_RPM_MANIFEST_FILE": out,
+            "AVOCADO_CVE_REPORT_FILE": self.report_file(),
             "AVOCADO_MULTIKERNEL_MC_RECIPES":
                 "%s:linux-jammy-nvidia-tegra %s:nvidia-kernel-oot" % (MC, MC),
         })
         with open(out) as f:
             return json.load(f)
+
+    def report_file(self, write=False):
+        """The report do_cve_report wrote just before, at feed scope."""
+        path = os.path.join(self.deploy, "avocado-cve", "avocado-cve-report.json")
+        if write:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("{}")
+        return path
 
     def feed_trees(self):
         self.build_alt_tree()
@@ -169,16 +179,24 @@ class MergeListTests(unittest.TestCase):
         self.rpm(self.feed, "avocado-img-bootfiles", "2024.1", "r0.1")
         self.pkgdata("tmp", "avocado-img-bootfiles", {"avocado-img-bootfiles": ("2024.1", "r0.2")})
         self.merge()
+        report = self.report_file(write=True)
         with self.assertRaises(Fatal) as caught:
             self.feed_rpm_manifest()
         self.assertIn("pkgdata names a release of 1 package(s) whose RPM is not under %s"
                       % self.feed, str(caught.exception))
         self.assertIn("Recipes: avocado-img-bootfiles.", str(caught.exception))
         self.assertIn("AVOCADO_FEED_REPACKAGE", str(caught.exception))
-        # Written, it is listed.
+        # The report this run wrote describes another build than the feed's,
+        # so it goes too.
+        self.assertFalse(os.path.exists(report))
+        self.assertIn("The CVE report is removed with it: build the feed first",
+                      str(caught.exception))
+        # Written, it is listed, and the report stays.
         self.rpm(self.feed, "avocado-img-bootfiles", "2024.1", "r0.2")
+        self.report_file(write=True)
         self.assertIn(("avocado-img-bootfiles", "r0.2"),
                       [(p["name"], p["release"]) for p in self.feed_rpm_manifest()["packages"]])
+        self.assertTrue(os.path.exists(report))
 
     def test_the_feed_scope_manifest_needs_the_merge_list(self):
         self.feed_trees()

@@ -259,7 +259,14 @@ install. Stack the fragment with the SBOM and CVE fragments, build the feed,
 then run the report:
 
   kas build kas/machine/<machine>.yml:kas/feature/sbom.yml:kas/feature/cve-check.yml:kas/feature/cve-check-feed.yml \
+      --target avocado-distro
+  kas build kas/machine/<machine>.yml:kas/feature/sbom.yml:kas/feature/cve-check.yml:kas/feature/cve-check-feed.yml \
       --target avocado-cve-report
+
+The report run does not build the feed. On a tree where the feed build has not
+run, or has not run since the metadata changed, it can still build some recipes
+(the SPDX tasks follow each recipe's packaging), but do_rpm_manifest then finds
+RPMs missing and fails, and at feed scope it removes the report with it.
 
 The fragment is kas/feature/cve-check-feed.yml. It sets AVOCADO_CVE_SCOPE =
 "feed" and takes the image scan class that kas/feature/cve-check.yml adds back
