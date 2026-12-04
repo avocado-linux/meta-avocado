@@ -25,24 +25,23 @@ REQUIRED = {
     "generated",
     "packages_digest",
     "status",
+    "summary",
     "counts",
-    "recipes",
+    "builds",
     "packages",
-    "unscanned_recipes",
-    "no_cve_record_recipes",
-    "alt_packages",
-    "recipe_versions",
     "machine",
 }
 
 REQUIRED_COUNTS = {
-    "recipes", "cves", "packaged_recipes", "packaged_cves", "packages",
-    "cve_files", "stale_dropped", "unscanned_recipes", "cve_files_unreadable",
-    "entries_unreadable", "pkgdata_unreadable", "package_collisions",
+    "builds", "alternate_builds", "packaged_builds", "cves", "packaged_cves",
+    "packages", "shared_package_builds", "package_collisions", "unscanned_builds",
+    "no_cve_record_builds", "not_covered_builds", "cve_files", "stale_dropped",
+    "cve_files_unreadable", "entries_unreadable", "pkgdata_unreadable",
     "unpatched_cves", "ignored_cves", "patched_cves", "unknown_status_cves",
-    "no_cve_record_recipes", "alt_recipes", "alt_cves", "unscanned_versions",
-    "no_cve_record_versions", "unverified_compiled_source_cves",
+    "unverified_compiled_source_cves",
 }
+
+SCHEMA = os.path.join(HERE, "..", "schema", "avocado-cve-report-v2.schema.json")
 
 
 class EnvelopeTests(unittest.TestCase):
@@ -70,8 +69,15 @@ class EnvelopeTests(unittest.TestCase):
         missing = REQUIRED_COUNTS - set(self.build()["counts"])
         self.assertFalse(missing, "report lost count(s): %s" % sorted(missing))
 
-    def test_the_version_is_1(self):
-        self.assertEqual(self.build()["version"], "1")
+    def test_the_version_is_2(self):
+        self.assertEqual(self.build()["version"], "2")
+
+    def test_the_schema_requires_the_same_keys(self):
+        # "machine" is optional there: a report built without one has none.
+        with open(SCHEMA) as f:
+            schema = json.load(f)
+        self.assertEqual(set(schema["required"]), REQUIRED - {"machine"})
+        self.assertEqual(set(schema["properties"]["counts"]["required"]), REQUIRED_COUNTS)
 
 
 if __name__ == "__main__":
