@@ -182,6 +182,20 @@ class JetsonTests(unittest.TestCase):
         # is a build of its own, unpackaged, and binds nothing.
         self.assertIs(doc["builds"]["linux-yocto-rt"]["packaged"], False)
         self.assertEqual(stats.stale_dropped, 0)
+        # So do_cve_report names them in a warning: stale_dropped is 0 here.
+        lost = report.unscanned_alternates(doc)
+        self.assertIn("jetson-rt:" + OOT, lost)
+        self.assertIn("jetson-rt:linux-yocto-rt", lost)
+        self.assertFalse([b for b in lost if not report.split_build_id(b)[0]])
+
+    def test_an_alternate_the_document_left_out_is_no_lost_scan(self):
+        doc = {"builds": {
+            "mc-a:foo": {"coverage": "unscanned", "not_covered": "left out"},
+            "mc-b:foo": {"coverage": "unscanned"},
+            "mc-c:foo": {"coverage": "scanned", "cves": []},
+            "mc-d:foo": {"coverage": "no-cve-record"},
+            "foo": {"coverage": "unscanned"}}}
+        self.assertEqual(report.unscanned_alternates(doc), ["mc-b:foo"])
 
     def test_two_rpms_of_one_package_build_are_ambiguous(self):
         doc, _ = self.build()
@@ -197,6 +211,38 @@ class JetsonTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 with self.assertRaises(binding_rules.Rejected):
                     binding_rules.rpm_verdicts(doc, {"packages": self.rpms + [extra]})
+
+    def test_a_versionless_package_build_is_skipped_as_the_service_does(self):
+        # The generator lists a package with no PKGV at version "". The
+        # service skips such an entry, beside a versioned one or twice over,
+        # but its build must still be a named build.
+        doc, _ = self.build()
+        manifest = {"packages": self.rpms}
+        want = binding_rules.rpm_verdicts(doc, manifest)
+        name = self.rpms[0]["name"]
+        bid = doc["packages"][name][0]["build"]
+        versionless = json.loads(json.dumps(doc))
+        versionless["packages"][name] += [{"version": "", "build": bid}] * 2
+        self.assertEqual(binding_rules.rpm_verdicts(versionless, manifest), want)
+        for bad in ({"version": "", "build": "ghost"}, {"version": "", "build": ""},
+                    {"version": None, "build": bid}, {"build": bid}):
+            with self.subTest(bad=bad):
+                broken = json.loads(json.dumps(doc))
+                broken["packages"][name].append(bad)
+                with self.assertRaises(binding_rules.Rejected):
+                    binding_rules.validate(broken, manifest)
+        # An RPM only a versionless entry names is still not in the report.
+        alone = json.loads(json.dumps(doc))
+        alone["packages"][name] = [{"version": "", "build": bid}]
+        with self.assertRaises(binding_rules.Rejected):
+            binding_rules.validate(alone, manifest)
+
+    def test_only_a_report_at_status_all_is_accepted(self):
+        doc, _ = self.build()
+        for status in ("Unpatched", None):
+            other = dict(doc, status=status)
+            with self.subTest(status=status), self.assertRaises(binding_rules.Rejected):
+                binding_rules.validate(other, {"packages": self.rpms})
 
     def test_a_rebuild_from_the_report_binds_the_same(self):
         doc, _ = self.build(not_covered={"jetson-l4t-rt:" + OOT: "why"})
@@ -360,6 +406,22 @@ class SameVersionTests(unittest.TestCase):
         self.assertEqual(doc["packages"]["libx"], [{"version": "1.0-r0", "build": "foo"}])
         self.assertEqual((stats.package_collisions, stats.shared_package_builds), (1, 0))
 
+    def test_a_collision_between_alternates_is_the_first_the_merge_publishes(self):
+        # Same path in the feed, so the same rule as one recipe's twin builds.
+        self.tree.alt("mc-a", {"bar"})
+        self.tree.alt("mc-b", {"baz"})
+        self.tree.pkg("libx", "bar", "1.0", mc="mc-a")
+        self.tree.pkg("libx", "baz", "1.0", mc="mc-b")
+        scan = self.tree.manifest("feed", {"package": []})
+        for order, owner in ((["mc-a:bar", "mc-b:baz"], "mc-a:bar"),
+                             (["mc-b:baz", "mc-a:bar"], "mc-b:baz"),
+                             ([], "mc-a:bar")):
+            doc, stats = build_report([scan], self.tree.dirs, status="All",
+                                      alt_trees=self.tree.alt_trees, merge_order=order)
+            self.assertEqual(doc["packages"]["libx"], [{"version": "1.0-r0", "build": owner}],
+                             order)
+            self.assertEqual((stats.package_collisions, stats.shared_package_builds), (1, 0))
+
     def test_a_plus_and_a_hyphen_are_one_version(self):
         # The consumer compares versions with "+" read as "-".
         self.tree.alt("mc-a", {"foo"})
@@ -434,6 +496,30 @@ class RaspberryPiTests(unittest.TestCase):
         self.assertIs(doc["builds"][self.alt]["packaged"], False)
         self.assertEqual(doc["counts"]["alternate_builds"], 2)
         self.assertEqual(stats.stale_dropped, 0)
+
+    def test_a_version_clean_at_the_reports_status_stays_checked(self):
+        # 6.12 Unpatched, 6.6 only Patched: a report at Unpatched keeps the
+        # 6.6 build as scanned with no CVEs, so its packages bind as checked
+        # and clean, not unchecked; a recipe with no build listing anything at
+        # that status lists no CVE either.
+        self.scan = self.tree.manifest("split", {"package": [
+            entry("linux-raspberrypi", rt.DEFAULT_KERNEL, issue("CVE-2026-1")),
+            entry(self.alt, rt.ALT_KERNEL,
+                  issue("CVE-2026-2", "Patched", detail="fixed-version: 6.6.70")),
+            entry("openssl", "3.5.7", issue("CVE-2026-9", "Patched",
+                                            detail="fixed-version: 3.5.6")),
+        ]})
+        doc, _ = self.build(status="Unpatched")
+        alt = doc["builds"][self.alt]
+        self.assertEqual((alt["coverage"], alt["cves"]), ("scanned", []))
+        self.assertEqual(doc["builds"]["openssl"]["cves"], [])
+        for name in ("kernel", "kernel-module-foo-6.6.78"):
+            self.assertEqual(binding_rules.package_verdict(doc, name, rt.ALT_KERNEL + "-r0"),
+                             ("checked", {}), name)
+        self.assertEqual([c["id"] for c in doc["builds"]["linux-raspberrypi"]["cves"]],
+                         ["CVE-2026-1"])
+        self.assertEqual(binding_rules.package_verdict(doc, "libssl3", "3.5.7-r0"),
+                         ("checked", {}))
 
     def test_an_alternate_with_nothing_listed_is_no_cve_record(self):
         scan = self.tree.manifest("quiet-alt", {"package": [
@@ -820,13 +906,18 @@ class CliTests(unittest.TestCase):
     def test_the_cli_refuses_a_merge_list_it_cannot_place(self):
         out = os.path.join(self.root, "out.json")
         alt = ("--alt-pkgdata-dir", "%s:%s" % (rt.RPI_MC, self.alt))
+        named = alt + ("--alt-recipe", "%s:linux-raspberrypi" % rt.RPI_MC)
         for extra, words in (
                 (alt + ("--alt-merged-rpms", "%s:%s" % (rt.RPI_MC, self.scan)),
                  "no --alt-recipe"),
-                (alt + ("--alt-recipe", "%s:linux-raspberrypi" % rt.RPI_MC,
-                        "--alt-merged-rpms", "%s:%s" % (rt.RPI_MC,
-                                                        os.path.join(self.root, "none.txt"))),
-                 "--alt-merged-rpms")):
+                (named + ("--merge-by-multiconfig",
+                          "--alt-merged-rpms", "%s:%s" % (rt.RPI_MC,
+                                                          os.path.join(self.root, "none.txt"))),
+                 "--alt-merged-rpms %s" % rt.RPI_MC),
+                # Ranked pair by pair, an RPM could go to another build than
+                # the build's own report gives it.
+                (named + ("--alt-merged-rpms", "%s:%s" % (rt.RPI_MC, self.scan)),
+                 "--alt-merged-rpms needs --merge-by-multiconfig")):
             with self.subTest(extra=extra):
                 rc, err = self.run_main("--manifest", self.scan, "--pkgdata-dir",
                                         self.tree.machine, "-o", out, *extra)

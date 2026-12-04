@@ -65,10 +65,17 @@ do_multikernel_merge() {
     # Multiconfigs with no record of what their merges copied (below): their
     # first merge, or a build directory whose earlier merges kept none. Read
     # before any entry merges, so every entry of such a multiconfig adopts.
+    # An adoption that has not finished (its marker is removed only once the
+    # multiconfig merged completely) resumes on the next run: its partial
+    # record alone must not end adoption for the RPMs it had not reached.
+    mkdir -p "${DEPLOY_DIR}/avocado-multikernel"
     unrecorded_mcs=""
     for pair in ${AVOCADO_MULTIKERNEL_MC_RECIPES}; do
-        [ -e "${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}-copied.txt" ] || \
+        mk="${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}"
+        if [ ! -e "${mk}-copied.txt" ] || [ -e "${mk}-adopting" ]; then
+            touch "${mk}-adopting"
             unrecorded_mcs="${unrecorded_mcs} ${pair%%:*}"
+        fi
     done
     # Every RPM path the default multiconfig's own builds installed, from all
     # its package_write_rpm manifests: a path one of them lists is never a
@@ -268,6 +275,7 @@ do_multikernel_merge() {
         [ -f "${merged_list}.tmp" ] || continue
         sort -u -o "${merged_list}.tmp" "${merged_list}.tmp"
         mv -f "${merged_list}.tmp" "${merged_list}"
+        rm -f "${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}-adopting"
     done
 }
 addtask multikernel_merge after do_configure before do_compile

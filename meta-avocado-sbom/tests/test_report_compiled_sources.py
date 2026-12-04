@@ -166,6 +166,73 @@ class BuildReportTest(Build, unittest.TestCase):
                 self.assertNotIn("scanner", cve)
                 self.assertEqual(doc["counts"]["unverified_compiled_source_cves"], 0)
 
+    def write(self, *entries):
+        paths = []
+        for i, e in enumerate(entries):
+            paths.append(os.path.join(self.root, "m%d%s" % (i, report.MANIFEST_SUFFIX)))
+            with open(paths[-1], "w") as f:
+                json.dump({"version": "1", "package": [e]}, f)
+        return paths
+
+    def test_an_affected_result_wins_over_patched_in_either_order(self):
+        # Ranked by the consumer's verdict, not by status alone: Ignored as
+        # upstream-wontfix binds as affected, so it outranks Patched.
+        patched = entry("libpam", "1.7.2", "linux-pam",
+                        issue("CVE-2026-0005", "Patched", detail="version-not-in-range"))
+        for affected in (issue("CVE-2026-0005", "Ignored", detail="upstream-wontfix"),
+                         issue("CVE-2026-0005", "Ignored",
+                               detail="upstream-wontfix: no fix planned"),
+                         issue("CVE-2026-0005", "Unpatched", detail="version-in-range")):
+            other = entry("libpam", "1.7.2", "linux-pam", affected)
+            for order in ([patched, other], [other, patched]):
+                doc, _stats = report.build_report(
+                    self.write(*order), [self.pkgdata], status=report.STATUS_ALL,
+                    compiled_sources=set())
+                cve = self.cves(doc, "libpam")["CVE-2026-0005"]
+                self.assertEqual((cve["status"], cve["detail"]),
+                                 (affected["status"], affected["detail"]))
+                self.assertEqual(binding_rules.finding(cve), "affected")
+
+    def test_a_wontfix_result_wins_over_a_turned_one_in_either_order(self):
+        wontfix = entry("libpam", "1.7.2", "linux-pam",
+                        issue("CVE-2026-54411", "Ignored", detail="upstream-wontfix"))
+        for order in ([LIBPAM, wontfix], [wontfix, LIBPAM]):
+            doc, _stats = report.build_report(
+                self.write(*order), [self.pkgdata], status=report.STATUS_ALL,
+                compiled_sources=set())
+            cve = self.cves(doc, "libpam")["CVE-2026-54411"]
+            self.assertEqual(cve["detail"], "upstream-wontfix")
+            self.assertNotIn("scanner", cve)
+
+    def test_other_ignored_results_still_lose_to_patched_ties_keep_the_first(self):
+        patched = entry("libpam", "1.7.2", "linux-pam",
+                        issue("CVE-2026-0006", "Patched", detail="version-not-in-range"))
+        ignored = entry("libpam", "1.7.2", "linux-pam",
+                        issue("CVE-2026-0006", "Ignored", detail="disputed"))
+        for order in ([patched, ignored], [ignored, patched]):
+            doc, _stats = report.build_report(
+                self.write(*order), [self.pkgdata], status=report.STATUS_ALL,
+                compiled_sources=set())
+            self.assertEqual(self.cves(doc, "libpam")["CVE-2026-0006"]["status"],
+                             order[0]["issue"][0]["status"])
+
+    def test_a_reworded_or_missing_filter_text_is_still_turned(self):
+        # Fails closed: a scanner bump that rewords the filter's text, or drops
+        # it, must not let the result read as not affected.
+        for extra in ({"description": "vulnerable_code_not_present: Source not compiled"},
+                      {"description": "Sources not COMPILED in this configuration"},
+                      {"description": ""},
+                      {}):
+            with open(self.manifest, "w") as f:
+                json.dump({"version": "1", "package": [entry(
+                    "libpam", "1.7.2", "linux-pam",
+                    issue("CVE-2026-54411", "Ignored", detail=report.COMPILED_SOURCE_DETAIL,
+                          **extra))]}, f)
+            cve = self.cves(self.build(compiled_sources=set()), "libpam")["CVE-2026-54411"]
+            self.assertEqual(cve["status"], "Unpatched", extra)
+            self.assertEqual(cve["scanner"]["status"], "Ignored")
+            self.assertEqual(binding_rules.finding(cve), "affected")
+
     def test_a_turned_result_stands_against_another_status(self):
         other = entry("libpam", "1.7.2", "linux-pam",
                       issue("CVE-2026-54411", "Patched", detail="version-not-in-range"))

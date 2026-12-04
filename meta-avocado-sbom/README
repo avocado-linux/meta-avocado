@@ -278,7 +278,14 @@ install, without needing every world recipe to resolve. Stack the fragment with
 the SBOM and CVE fragments, build the feed, then run the report:
 
   kas build kas/machine/<machine>.yml:kas/feature/sbom.yml:kas/feature/cve-check.yml:kas/feature/cve-check-feed.yml \
+      --target avocado-distro
+  kas build kas/machine/<machine>.yml:kas/feature/sbom.yml:kas/feature/cve-check.yml:kas/feature/cve-check-feed.yml \
       --target avocado-cve-report
+
+The report run does not build the feed. On a tree where the feed build has not
+run, or has not run since the metadata changed, it can still build some recipes
+(the kernel's SPDX tasks follow its packaging), but do_rpm_manifest then finds
+RPMs missing and fails, and at feed scope it removes the report with it.
 
 The fragment is kas/feature/cve-check-feed.yml. It sets AVOCADO_CVE_SCOPE =
 "feed" and nothing else. Run bitbake avocado-cve-report as its own invocation
@@ -291,7 +298,10 @@ sstate restores a dependency's SPDX documents only for a task that actually
 runs, so in a tree restored from sstate a recipe whose own documents came from
 sstate links to documents nothing wrote. do_feed_sbom asks for the
 recipe-level SPDX task (do_create_recipe_spdx) of every recipe the feed's
-meta-targets, AVOCADO_FEED_SBOM_TARGETS (avocado-distro), build or package,
+meta-targets, AVOCADO_FEED_SBOM_TARGETS (the recipes avocado-distro's
+do_compile waits for; not avocado-distro itself, whose multi-kernel merge and
+add-on feeds carry mcdepends that bitbake would follow into the other
+multiconfigs), build or package,
 the runtime dependencies of what they install included (bitbake reads a task
 graph as it stands before recursion, so their graph is followed through each
 recipe's packaging, as an image's do_rootfs follows it, or it would stop one

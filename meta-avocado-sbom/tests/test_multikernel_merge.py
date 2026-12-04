@@ -185,10 +185,20 @@ class MergeListTests(unittest.TestCase):
             "DEPLOY_DIR_RPM": self.feed,
             "PKGDATA_DIR": os.path.join(tmp, "pkgdata", "jetson"),
             "AVOCADO_RPM_MANIFEST_FILE": out,
+            "AVOCADO_CVE_REPORT_FILE": self.report_file(),
             "AVOCADO_MULTIKERNEL_MC_RECIPES": MC_RECIPES,
         })
         with open(out) as f:
             return json.load(f)
+
+    def report_file(self, write=False):
+        """The report do_cve_report wrote just before, at feed scope."""
+        path = os.path.join(self.deploy, "avocado-cve", "avocado-cve-report.json")
+        if write:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("{}")
+        return path
 
     def test_the_list_is_what_the_feed_serves_from_the_merge(self):
         self.build_trees()
@@ -236,16 +246,24 @@ class MergeListTests(unittest.TestCase):
                  recipe=OOT)
         self.pkgdata("tmp-%s" % MC, OOT, {"nv-kernel-module-nvidia-%s" % L4T: ("36.5.2", "r0.4"),
                                           OOT: ("36.5.2", "r0.3")})
+        report = self.report_file(write=True)
         with self.assertRaises(Fatal) as caught:
             self.feed_rpm_manifest()
         self.assertIn("nv-kernel-module-nvidia-%s: pkgdata says this build made "
                       "36.5.2-r0.4, which the merge list does not name (it lists "
                       "36.5.2-r0.3); the merge list is older than this build; "
                       "rerun the feed build" % L4T, str(caught.exception))
-        # Merged, it is listed.
+        # The report this run wrote describes another build than the feed's,
+        # so it goes too.
+        self.assertFalse(os.path.exists(report))
+        self.assertIn("The CVE report is removed with it: build the feed first",
+                      str(caught.exception))
+        # Merged, it is listed, and the report stays.
         self.write_sstate_manifests()
         self.merge()
+        self.report_file(write=True)
         doc = self.feed_rpm_manifest()
+        self.assertTrue(os.path.exists(report))
         self.assertIn(("nv-kernel-module-nvidia-%s" % L4T, "r0.4"),
                       [(p["name"], p["release"]) for p in doc["packages"]])
 
@@ -409,6 +427,30 @@ class MergeListTests(unittest.TestCase):
         result = self.merge(check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("have the same name-version-release but differ", result.stderr)
+
+    def adopting_marker(self):
+        return os.path.join(self.deploy, "avocado-multikernel", "%s-adopting" % MC)
+
+    def test_an_interrupted_first_merge_resumes_adopting(self):
+        # It recorded one copy and stopped: the retry still adopts the rest.
+        self.build_trees()
+        os.makedirs(os.path.dirname(self.adopting_marker()), exist_ok=True)
+        with open(os.path.join(self.deploy, "avocado-multikernel", "%s-copied.txt" % MC),
+                  "w") as f:
+            f.write("rpm/%s/earlier.rpm\n" % ARCH)
+        open(self.adopting_marker(), "w").close()
+        self.feed_kernel(epoch=2)
+        self.merge()
+        self.assert_feed_serves_the_alt_kernel()
+        self.assertIn("rpm/%s" % self.KERNEL_REL, self.recorded())
+        self.assertFalse(os.path.exists(self.adopting_marker()))
+
+    def test_a_failed_first_merge_keeps_adopting_for_its_retry(self):
+        self.build_trees()
+        self.default_manifest(KERNEL, self.KERNEL_REL)
+        self.feed_kernel(epoch=2)
+        self.assertNotEqual(self.merge(check=False).returncode, 0)
+        self.assertTrue(os.path.exists(self.adopting_marker()))
 
     def test_a_first_merge_does_not_adopt_what_another_multiconfig_copied(self):
         self.build_trees()
@@ -796,9 +838,12 @@ class MergeOrderTests(unittest.TestCase):
         self.assertNotIn(("do_feed_sbom", "recrdeptask"), d.flags)
         self.assertEqual(d.tasks, [])
 
-    def test_the_default_feed_target_is_avocado_distro(self):
+    def test_the_default_feed_targets_are_what_avocado_distro_builds(self):
+        # Not avocado-distro itself, whose merge carries mcdepends
+        # (test_feed_task_graph checks the list against its do_compile).
         with open(REPORT_BB) as f:
-            self.assertRegex(f.read(), r'(?m)^AVOCADO_FEED_SBOM_TARGETS \?= "avocado-distro"$')
+            self.assertRegex(f.read(), r'(?m)^AVOCADO_FEED_SBOM_TARGETS \?= "avocado-core '
+                             r'avocado-stone avocado-pkg-extra avocado-pkg-sdk-all"$')
 
     def test_the_merge_waits_for_every_default_feed_target_compile_waits_for(self):
         # The merge reads what the default build installed; packaging that
