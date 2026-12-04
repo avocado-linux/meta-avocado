@@ -796,9 +796,12 @@ class MergeOrderTests(unittest.TestCase):
         self.assertNotIn(("do_feed_sbom", "recrdeptask"), d.flags)
         self.assertEqual(d.tasks, [])
 
-    def test_the_default_feed_target_is_avocado_distro(self):
+    def test_the_default_feed_targets_are_what_avocado_distro_builds(self):
+        # Not avocado-distro itself, whose merge carries mcdepends
+        # (test_feed_task_graph checks the list against its do_compile).
         with open(REPORT_BB) as f:
-            self.assertRegex(f.read(), r'(?m)^AVOCADO_FEED_SBOM_TARGETS \?= "avocado-distro"$')
+            self.assertRegex(f.read(), r'(?m)^AVOCADO_FEED_SBOM_TARGETS \?= "avocado-core '
+                             r'avocado-stone avocado-pkg-extra avocado-pkg-sdk-all"$')
 
     def test_the_merge_waits_for_every_default_feed_target_compile_waits_for(self):
         # The merge reads what the default build installed; packaging that

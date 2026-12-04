@@ -291,7 +291,10 @@ sstate restores a dependency's SPDX documents only for a task that actually
 runs, so in a tree restored from sstate a recipe whose own documents came from
 sstate links to documents nothing wrote. do_feed_sbom asks for the
 recipe-level SPDX task (do_create_recipe_spdx) of every recipe the feed's
-meta-targets, AVOCADO_FEED_SBOM_TARGETS (avocado-distro), build or package,
+meta-targets, AVOCADO_FEED_SBOM_TARGETS (the recipes avocado-distro's
+do_compile waits for; not avocado-distro itself, whose multi-kernel merge and
+add-on feeds carry mcdepends that bitbake would follow into the other
+multiconfigs), build or package,
 the runtime dependencies of what they install included (bitbake reads a task
 graph as it stands before recursion, so their graph is followed through each
 recipe's packaging, as an image's do_rootfs follows it, or it would stop one

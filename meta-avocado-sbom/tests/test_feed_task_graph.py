@@ -115,6 +115,12 @@ def recipe_flags(**values):
     return anonymous_flags(RECIPE, **values)
 
 
+def recipe_default(name, path=RECIPE):
+    """The value a recipe gives NAME with ?=, or None."""
+    m = re.search(r'(?m)^%s \?= "([^"]*)"$' % name, path.read_text())
+    return m.group(1) if m else None
+
+
 def distro_mcdepends(values):
     """{avocado-distro task: mcdepends} as its classes set them for values."""
     found = {}
@@ -428,6 +434,12 @@ def add_recipe(g, d):
             for dep in deps}
     for holder in holders:
         g.add(holder, *pool)
+    # Each of those recipes has SPDX tasks of its own there, which a recursive
+    # flag reaching it would ask for: runqueue.py does not filter recursion by
+    # multiconfig.
+    for tid in pool:
+        for task in IMAGE_SPDX_TASKS.split():
+            g.add(tid.rsplit(":", 1)[0] + ":" + task)
 
     # OE-Core's base.bbclass gives every do_build a recrdeptask, unless the
     # recipe replaces it.
@@ -618,7 +630,8 @@ FEEDS = {
 
 
 def feed_values(**extra):
-    values = {"AVOCADO_CVE_SCOPE": "feed", "AVOCADO_FEED_SBOM_TARGETS": "avocado-distro",
+    values = {"AVOCADO_CVE_SCOPE": "feed",
+              "AVOCADO_FEED_SBOM_TARGETS": recipe_default("AVOCADO_FEED_SBOM_TARGETS"),
               "SBOM_CVE_CHECK_UPDATE_DB_DEPENDENCIES": " db-native:do_patch",
               "PREFERRED_PROVIDER_virtual/kernel": "linux-yocto",
               "SPDX_INCLUDE_COMPILED_SOURCES:pn-linux-yocto": "1"}
@@ -762,6 +775,26 @@ class FeedMulticonfigTests(unittest.TestCase):
                 self.assertIn("mc:robotics:ros-core:do_build", kept)
                 self.assertIn("mc:raspberrypi-6_6:linux-yocto:do_build", kept)
 
+    def test_the_targets_are_what_avocado_distro_waits_for(self):
+        # avocado-distro's own tasks hold the mcdepends, so the targets are the
+        # recipes its do_compile waits for, and must stay those.
+        distro = (LAYERS / "meta-avocado-distro" / "recipes-avocado" / "distro"
+                  / "avocado-distro.bb").read_text()
+        self.assertRegex(distro, r'(?m)^do_compile\[depends\] \+= "\$\{AVOCADO_DISTRO_FEED_TASKS\}"$')
+        tasks = re.search(r'(?ms)^AVOCADO_DISTRO_FEED_TASKS = "(.*?)"$', distro).group(1)
+        waits = [t[:-len(":do_build")] for t in tasks.replace("\\\n", " ").split()]
+        self.assertTrue(waits)
+        self.assertTrue(all(t.endswith(":do_build") for t in tasks.replace("\\\n", " ").split()))
+        self.assertEqual(recipe_default("AVOCADO_FEED_SBOM_TARGETS").split(), waits)
+
+    def test_avocado_distro_as_a_target_would_bring_the_other_multiconfigs(self):
+        values = feed_values(**FEEDS[self.WITH_ADDON])
+        values["AVOCADO_FEED_SBOM_TARGETS"] = "avocado-distro"
+        kept = self.kept(recipe_flags(**values))
+        self.assertIn("mc:robotics:ros-core:do_create_recipe_spdx"
+                      if LINE == "wrynose" else "mc:robotics:ros-core:do_create_spdx", kept)
+        self.assertNotIn("mc:robotics:ros-core:do_build", kept)
+
     def test_the_model_reads_the_classes_mcdepends(self):
         self.assertEqual(distro_mcdepends(feed_values(**FEEDS[self.WITH_ADDON])), {
             "avocado-distro:do_multikernel_merge": ["mc::raspberrypi-6_6:linux-yocto:do_build"],
@@ -851,9 +884,12 @@ class FeedScheduleTests(unittest.TestCase):
         # follows no build, no recipe's do_build, and none of the stone tasks,
         # which bundle the images.
         targets = feed_values()["AVOCADO_FEED_SBOM_TARGETS"].split()
+        # The model gives the images (avocado-pkg-*) no recipe-level task.
+        modelled = {pn + ":do_create_recipe_spdx" for pn in targets
+                    if pn + ":do_create_recipe_spdx" in self.g.deps}
         self.assertEqual({t for t in self.kept if t.rsplit(":", 1)[0] in targets},
-                         {pn + ":do_create_recipe_spdx" for pn in targets}
-                         if LINE == "wrynose" else set())
+                         modelled if LINE == "wrynose" else set())
+        self.assertTrue(modelled or LINE == "scarthgap")
         self.assertEqual({t for t in self.kept if t.endswith(":do_build")}, {PN + ":do_build"})
         for tid in ("avocado-stone:do_stone_validate", "avocado-stone:do_stone_bundle",
                     "avocado-stone:do_populate_sysroot", "avocado-stone:do_create_spdx",
