@@ -112,6 +112,62 @@ jobs:
           expect DISTRO_VERSION "$out" '2026\.17'
           expect BUILD_ID "$out" '17'
 
+  # The CVE scan stack (meta-avocado-sbom: the scanner, database and report
+  # recipes and their classes, plus the SPDX notes class) enters a build only
+  # through the cve-check fragments, which no composition above stacks. Parses
+  # the qemux86-64 scan wrapper, then plans the report: its task graph must hold
+  # the image scan, and on avocado-image-rootfs alone. Then plans the feed build
+  # and the report at feed scope, which must hold no image scan.
+  parse-sbom-cve:
+    runs-on: ubuntu-latest
+    container:
+      image: avocadolinux/ci-build:ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+      - name: parse qemux86-64-sbom-cve and plan avocado-cve-report
+        shell: bash
+        env:
+          BB_GIT_SHALLOW: "1"
+          SDKMACHINE: "x86_64"
+          DISTRO_CODENAME: ""
+          CI: "true"
+        run: |
+          . scripts/init-build kas/qemux86-64-sbom-cve.yml
+          kas shell meta-avocado/kas/qemux86-64-sbom-cve.yml -c '
+            set -e
+            bitbake -p
+            bitbake -g avocado-cve-report
+            scans=$(grep -o "\"[^\"]*\.do_sbom_cve_check\"" task-depends.dot | sort -u)
+            echo "image scans in the graph: $scans"
+            test "$scans" = "\"avocado-image-rootfs.do_sbom_cve_check\""'
+      # Feed scope reads the feed document instead, so cve-check-feed.yml takes
+      # the image scan off again: neither the feed build nor the report may
+      # schedule it. Composed from the parts, not on top of the image wrapper,
+      # whose image-scope header kas would order after the feed one.
+      - name: plan avocado-distro and avocado-cve-report at feed scope
+        shell: bash
+        env:
+          BB_GIT_SHALLOW: "1"
+          SDKMACHINE: "x86_64"
+          DISTRO_CODENAME: ""
+          CI: "true"
+        run: |
+          . scripts/init-build kas/qemux86-64-sbom-cve.yml
+          kas shell meta-avocado/kas/machine/qemux86-64.yml:meta-avocado/kas/feature/sbom.yml:meta-avocado/kas/feature/cve-check-feed.yml -c '
+            set -e
+            test "$(bitbake-getvar --value -r avocado-cve-report AVOCADO_CVE_SCOPE)" = feed
+            bitbake -g avocado-distro
+            grep -q "\"avocado-image-rootfs.do_build\"" task-depends.dot
+            if grep -q "\.do_sbom_cve_check\"" task-depends.dot; then
+              echo "the feed build schedules an image scan"; exit 1
+            fi
+            bitbake -g avocado-cve-report
+            grep -q "\"avocado-cve-report.do_feed_scan\"" task-depends.dot
+            if grep -q "\.do_sbom_cve_check\"" task-depends.dot; then
+              echo "the feed-scope report schedules an image scan"; exit 1
+            fi'
+
   # Host tests for shell scripts that need no build and do not depend on the
   # composition, so they run once rather than per arch, in the same image as the
   # parse.

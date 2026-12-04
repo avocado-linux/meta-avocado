@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
-import collections
 import datetime
 import glob
 import hashlib
@@ -10,26 +9,29 @@ import os
 class Stats(dict):
     _NAMES = (
         "packages",
-        "recipes",
+        "builds",
+        "alternate_builds",
         "cves",
-        "packaged_recipes",
+        "packaged_builds",
         "packaged_cves",
-        "device_recipes",
-        "device_cves",
         "cve_files",
         "cve_files_unreadable",
+        "entries_unreadable",
         "pkgdata_unreadable",
         "package_collisions",
+        "shared_package_builds",
         "stale_dropped",
-        "unscanned_recipes",
-        "no_cve_record_recipes",
+        "unscanned_builds",
+        "no_cve_record_builds",
+        "not_covered_builds",
         "unpatched_cves",
         "ignored_cves",
         "patched_cves",
         "unknown_status_cves",
-        "manifests_read",
-        "alt_recipes",
-        "alt_cves",
+        "unverified_compiled_source_cves",
+        # Not in the report: version 1 anchor builds whose PV neither the
+        # anchor nor the rescan named, left at their lowest version key.
+        "anchor_versions_guessed",
     )
 
     def __init__(self):
@@ -46,6 +48,31 @@ class Stats(dict):
             raise AttributeError("unknown counter %r" % name)
         self[name] = value
 
+# The default multiconfig. A build is named by its recipe there, and by
+# "<mc>:<recipe>" in an alternate multiconfig: the name do_feed_sbom gives that
+# build's recipe package in the feed document (feedsbom.alt_label), so the one
+# the scanner exports it under. Neither a recipe nor a multiconfig name can hold
+# a colon, so the name parses back without ambiguity.
+DEFAULT_MC = ""
+
+def build_id(mc, recipe):
+    return "%s:%s" % (mc, recipe) if mc else recipe
+
+def split_build_id(name):
+    """(mc, recipe) of a build name; DEFAULT_MC for a plain recipe name."""
+    mc, sep, recipe = name.partition(":")
+    if sep and mc and recipe:
+        return mc, recipe
+    return DEFAULT_MC, name
+
+def normalize_version(version):
+    """A version as a consumer compares it with an RPM's version-release: no
+    leading epoch, and "-" where rpm spells "+"."""
+    epoch, sep, rest = version.partition(":")
+    if sep and epoch.isdigit():
+        version = rest
+    return version.replace("+", "-")
+
 def _join_version(version, revision):
     if version and revision:
         return "%s-%s" % (version, revision)
@@ -57,142 +84,209 @@ def _read_pkgdata_fields(path):
         with open(path, errors="ignore") as f:
             for line in f:
                 key, sep, value = line.partition(": ")
-                if sep and key in ("PN", "PV", "PKGV", "PKGR"):
+                if not sep:
+                    continue
+                if key in ("PN", "PV", "PKGV", "PKGR"):
                     fields[key] = value.strip()
+                elif key.startswith(("PKGV:", "PKGR:")):
+                    # A recipe that gives one of its packages its own version
+                    # (lvm2's libdevmapper is 1.02.213 against lvm2's 2.03.39)
+                    # writes PKGV:<package> and no plain PKGV in that package's
+                    # runtime-reverse file. The file describes one package, so
+                    # its single qualified key is the one that applies.
+                    fields.setdefault(key.partition(":")[0] + ":pkg", value.strip())
     except OSError:
         return {}
     return fields
 
+def _pkgdata_entries(pkgdata_dir, stats):
+    """(package name, recipe, package version, version keys, PV) for each
+    package one pkgdata directory names. The keys are PV and plain PKGV, the
+    versions a manifest entry is matched against."""
+    reverse_dir = os.path.join(pkgdata_dir, "runtime-reverse")
+    if not os.path.isdir(reverse_dir):
+        return
+
+    for path in sorted(glob.glob(os.path.join(reverse_dir, "*"))):
+        name = os.path.basename(path)
+        fields = _read_pkgdata_fields(path)
+        recipe = fields.get("PN")
+        if not recipe:
+            stats.pkgdata_unreadable += 1
+            continue
+
+        version = _join_version(
+            fields.get("PKGV") or fields.get("PKGV:pkg"),
+            fields.get("PKGR") or fields.get("PKGR:pkg"),
+        )
+        keys = {v for v in (fields.get("PV"), fields.get("PKGV")) if v}
+        yield name, recipe, version, keys, fields.get("PV")
+
 def read_pkgdata(pkgdata_dirs, stats):
-    """Read the runtime package map.
-
-    The third return splits a recipe's package names by version, so a recipe
-    built twice in one build - a multi-kernel machine's kernel - is scoped on
-    the packages of the version being scoped rather than on both versions'.
-    Keyed on PV and PKGV alike, because a cve-check entry's version is one or
-    the other.
-
-    The fourth says which version each package name was built at, for the
-    directory that won the name. Both kernels package "kernel", "kernel-dbg"
-    and "kernel-dev", so the third alone cannot tell whose an installed name
-    is.
-    """
+    """{package name: {recipe, version, origin}} and {recipe: version keys} of
+    the pkgdata directories, the first directory to name a package winning it.
+    The feed tasks and the RPM manifest read a tree with it; the report reads
+    the trees with read_trees."""
     packages = {}
     recipe_versions = {}
-    recipe_version_packages = {}
-    package_versions = {}
 
     for pkgdata_dir in pkgdata_dirs:
         origin = os.path.basename(pkgdata_dir.rstrip("/"))
-        reverse_dir = os.path.join(pkgdata_dir, "runtime-reverse")
-        if not os.path.isdir(reverse_dir):
-            continue
-
-        for path in sorted(glob.glob(os.path.join(reverse_dir, "*"))):
-            name = os.path.basename(path)
-            fields = _read_pkgdata_fields(path)
-            recipe = fields.get("PN")
-            if not recipe:
-                stats.pkgdata_unreadable += 1
-                continue
-
-            version = _join_version(fields.get("PKGV"), fields.get("PKGR"))
-            keys = {v for v in (fields.get("PV"), fields.get("PKGV")) if v}
+        for name, recipe, version, keys, _pv in _pkgdata_entries(pkgdata_dir, stats):
             recipe_versions.setdefault(recipe, set()).update(keys)
-            by_version = recipe_version_packages.setdefault(recipe, {})
-            for v in keys:
-                by_version.setdefault(v, []).append(name)
-
             if name in packages:
                 if (packages[name]["recipe"] != recipe or
-                    packages[name]["version"] != version):
+                        packages[name]["version"] != version):
                     stats.package_collisions += 1
                 continue
-
-            package_versions[name] = keys
-            packages[name] = {
-                "recipe": recipe,
-                "version": version,
-                "origin": origin,
-            }
+            packages[name] = {"recipe": recipe, "version": version, "origin": origin}
 
     stats.packages = len(packages)
-    return packages, recipe_versions, recipe_version_packages, package_versions
+    return packages, recipe_versions
 
-def read_manifests(manifest_paths, stats):
-    """Package names installed by the given image manifests.
+def alt_tree_problem(pkgdata_dir, recipes):
+    """Why an alternate multiconfig's pkgdata cannot stand for it, or None.
 
-    A manifest line is "PKG ARCH VERSION". An absent one is not an error - see
-    _scope for why the report degrades rather than fails.
+    Read as it is, a tree missing a declared recipe leaves that recipe's
+    packages out of the report and the RPM manifest while both still pass:
+    the default multiconfig's packages carry every other check. recipes None
+    asks only for some readable package.
     """
-    installed = set()
+    if not os.path.isdir(os.path.join(pkgdata_dir, "runtime-reverse")):
+        return "%s has no runtime-reverse directory" % pkgdata_dir
+    found = {recipe for _n, recipe, _v, _k, _pv in _pkgdata_entries(pkgdata_dir, Stats())}
+    if recipes is None:
+        return None if found else "%s holds no readable package data" % pkgdata_dir
+    missing = sorted(set(recipes) - found)
+    if missing:
+        return "%s holds no package of %s" % (pkgdata_dir, ", ".join(missing))
+    return None
 
-    for path in manifest_paths:
-        try:
-            with open(path, errors="ignore") as f:
-                lines = f.read().splitlines()
-        except OSError:
-            continue
+# Why a build is not covered when do_multikernel_merge published its RPMs and
+# AVOCADO_MULTIKERNEL_MC_RECIPES does not name its recipe (merged_recipes).
+NOT_NAMED_REASON = ("do_multikernel_merge published its RPMs, but "
+                    "AVOCADO_MULTIKERNEL_MC_RECIPES does not name it, "
+                    "so the feed document has no record of it")
 
-        names = {fields[0] for fields in (line.split() for line in lines) if fields}
-        if not names:
-            # Truncated: counting it would report the image as scoped by it.
-            continue
-        installed.update(names)
-        stats.manifests_read += 1
+def merged_recipes(pkgdata_dir, recipes, published):
+    """recipes, plus each recipe of the alternate tree at pkgdata_dir with a
+    package whose RPM is in published, the list do_multikernel_merge wrote
+    (rpms.read_merged_rpms()). scarthgap's merge publishes every RPM of the
+    multiconfig at its kernel's version, whichever recipe built it, so its
+    feed scan reads those recipes too; wrynose's merge publishes only the
+    named recipes."""
+    from avocado_sbom import rpms
+    return set(recipes) | rpms.published_recipes(
+        read_pkgdata([pkgdata_dir], Stats())[0], published)
 
-    return installed
+def _new_build(recipe, mc, packaged):
+    return {"recipe": recipe, "mc": mc, "keys": set(), "pvs": set(), "version": "",
+            "packaged": packaged}
 
-# Most privileged first. A label on every finding, never a filter on the
-# report - the README's "Scope" section has why.
-SCOPES = ("boot-chain", "base-runtime", "feed", "build-only")
+def _add_package_build(packages, name, version, bid, builds, rank, stats):
+    """File one package build under (name, normalized version), which a
+    consumer joins an RPM on, so it is unique per name.
 
-# Naming is the only signal the report's inputs carry; the real one is whether
-# the recipe inherits deploy, which needs a per-recipe datastore the standalone
-# path lacks. Checked against all 94 package-less recipes on a qemuarm64 world
-# build - the -source and -initial families are there because gcc-source-<PV>
-# and libgcc-initial matched none of the obvious suffixes.
-def _is_host_tooling(recipe):
-    return (
-        recipe.endswith(("-native", "-cross", "-crosssdk", "-initial", "-source"))
-        or "-cross-" in recipe
-        or "-source-" in recipe
-    )
-
-def _scope(recipe, package_names, installed, boot_chain):
-    """Which surface a recipe occupies.
-
-    Boot chain is matched by name, not package membership: u-boot and
-    trusted-firmware-a reach the device through avocado-img-bootfiles, which
-    scrapes DEPLOY_DIR_IMAGE, so no manifest names them.
-
-    An installed package beats that name. firmware-imx and tegra-firmware are
-    boot chain and also ship packages the rootfs installs; matching the name
-    first would move them out of base-runtime, the set a consumer filters on to
-    ask what is in the rootfs.
-
-    "build-only" is the only value asserting a recipe is NOT on the device, so
-    it is earned rather than defaulted to. Read no manifest and everything
-    packaged reads "feed" - over-reporting the device, which is the safe way to
-    be wrong.
+    Two trees that built one recipe into the same name-version-release built
+    one RPM path, and the feed serves one file there: the default
+    multiconfig's when the default built it, else that of the alternate the
+    multikernel merge published first, since the merge never replaces a file
+    already in the feed. The RPM manifest lists that file once, so the package
+    build is its builder's, rank giving the merge order, even when the feed
+    document left that build out. The same name and version from another
+    recipe is a collision: the feed holds the same path, so it too goes to the
+    default's build, else to the one the merge published first.
     """
-    # Before package membership, unlike the rest of host tooling: PKGDATA_DIR_SDK
-    # packages nativesdk recipes, so they are packaged and would read "feed" -
-    # installable on a device, which is what the prefix rules out.
-    if recipe.startswith("nativesdk-"):
-        return "build-only"
-    if any(name in installed for name in package_names):
-        return "base-runtime"
-    if recipe in boot_chain:
-        return "boot-chain"
-    if package_names:
-        return "feed"
-    if _is_host_tooling(recipe):
-        return "build-only"
-    # Deploy-only target recipe - imx-atf, imx-boot, firmware-*, a u-boot with
-    # PACKAGES = "". The README's "packaged" section says their CVEs are real
-    # and on the device, so build-only would hide them.
-    return "boot-chain"
+    by_version = packages.setdefault(name, {})
+    key = normalize_version(version)
+    held = by_version.get(key)
+    if held is None:
+        by_version[key] = {"version": version, "build": bid}
+        return
+    if builds[held["build"]]["recipe"] != builds[bid]["recipe"]:
+        stats.package_collisions += 1
+    else:
+        stats.shared_package_builds += 1
+    if builds[held["build"]]["mc"] and rank(bid) < rank(held["build"]):
+        by_version[key] = {"version": version, "build": bid}
+
+def alt_merge_order(pairs, by_multiconfig=False):
+    """The alternate builds in the order the multikernel merge publishes them.
+
+    pairs are (mc, recipe) in AVOCADO_MULTIKERNEL_MC_RECIPES order. wrynose's
+    merge publishes pair by pair; scarthgap's publishes a multiconfig's whole
+    tree at its first pair, so by_multiconfig ranks every build of a
+    multiconfig there.
+    """
+    if by_multiconfig:
+        firsts = list(dict.fromkeys(mc for mc, _recipe in pairs))
+        pairs = [(mc, recipe) for first in firsts for mc, recipe in pairs if mc == first]
+    return [build_id(mc, recipe) for mc, recipe in pairs]
+
+
+def read_trees(pkgdata_dirs, alt_trees, stats, merge_order=()):
+    """(builds, packages) of a build's pkgdata.
+
+    pkgdata_dirs are the default multiconfig's, read as one tree: the first
+    directory to name a package wins it, as package names are unique within a
+    tree. alt_trees are the alternate multiconfigs' (mc, pkgdata_dir,
+    recipes): its pkgdata, and the recipes of it that reach the feed, the only
+    ones read; None reads every recipe. The build passes the recipes
+    AVOCADO_MULTIKERNEL_MC_RECIPES names and, on scarthgap, those the merge
+    published unnamed (merged_recipes). merge_order lists the alternate
+    builds as the multikernel merge publishes them; one it does not list
+    follows them, in the order read.
+
+    builds maps each build id to its recipe, multiconfig, version keys, PV and
+    "packaged". packages maps each package name to its package builds,
+    {normalized version: {version, build}}.
+    """
+    order = {}
+    for bid in merge_order:
+        order.setdefault(bid, len(order))
+
+    def rank(bid):
+        return order.get(bid, len(order))
+
+    builds = {}
+    packages = {}
+    default_names = {}
+
+    def add(mc, name, recipe, version, keys, pv):
+        bid = build_id(mc, recipe)
+        build = builds.get(bid)
+        if build is None:
+            build = builds[bid] = _new_build(recipe, mc, True)
+        build["keys"].update(keys)
+        if pv:
+            build["pvs"].add(pv)
+        return bid
+
+    for pkgdata_dir in pkgdata_dirs:
+        for name, recipe, version, keys, pv in _pkgdata_entries(pkgdata_dir, stats):
+            bid = add(DEFAULT_MC, name, recipe, version, keys, pv)
+            if name in default_names:
+                if default_names[name] != (recipe, version):
+                    stats.package_collisions += 1
+                continue
+            default_names[name] = (recipe, version)
+            _add_package_build(packages, name, version, bid, builds, rank, stats)
+
+    for mc, pkgdata_dir, recipes in alt_trees:
+        if not mc:
+            raise ValueError("an alternate tree needs its multiconfig: %s" % pkgdata_dir)
+        for name, recipe, version, keys, pv in _pkgdata_entries(pkgdata_dir, stats):
+            if recipes is not None and recipe not in recipes:
+                continue
+            bid = add(mc, name, recipe, version, keys, pv)
+            _add_package_build(packages, name, version, bid, builds, rank, stats)
+
+    for build in builds.values():
+        # PV names the build; a package without one leaves its PKGV.
+        versions = build.pop("pvs") or build["keys"]
+        build["version"] = min(versions) if versions else ""
+    stats.packages = sum(len(v) for v in packages.values())
+    return builds, packages
 
 CVE_FIELDS = (
     "id",
@@ -209,98 +303,37 @@ CVE_FIELDS = (
 
 # Dropped by --no-summary. Both are free prose and dominate the file size.
 CVE_SUMMARY_FIELDS = ("summary", "description")
-# The whole vocabulary cve-check emits: conf/cve-check-map.conf maps every
-# CVE_STATUS keyword onto one of these three. Filtering on anything else would
-# match no issue at all and produce an empty, CVE-free-looking report.
+# The whole vocabulary the manifest emits: sbom-cve-check maps every VEX status
+# it computed onto one of these three (fixed -> Patched, affected and
+# under_investigation -> Unpatched, not_affected -> Ignored). Filtering on
+# anything else would match no issue at all and produce an empty,
+# CVE-free-looking report.
 CVE_STATUSES = ("Unpatched", "Patched", "Ignored")
-
-# A report may list one of those, or all three with the status on every CVE.
-# Kept apart from CVE_STATUSES because that tuple is what cve-check emits, and
-# "All" filtered on as though it were one would match no issue at all.
+# A report may list one of those, or all three with a status on every CVE.
 STATUS_ALL = "All"
 REPORT_STATUSES = CVE_STATUSES + (STATUS_ALL,)
 
-# Kept in step with the recipe's AVOCADO_CVE_REPORT_STATUS: a run prunes the
-# documents its statuses do not cover, so two defaults that disagreed would
-# delete each other's output.
-DEFAULT_STATUSES = ("Unpatched", "Patched")
+# What each build's record says about its scan. "scanned" carries the CVEs at
+# the report's status, an empty list being clean at it; "no-cve-record" was
+# scanned and matched no CVE record; "unscanned" has no usable entry.
+COVERAGE_SCANNED = "scanned"
+COVERAGE_NO_RECORD = "no-cve-record"
+COVERAGE_UNSCANNED = "unscanned"
+COVERAGES = (COVERAGE_SCANNED, COVERAGE_NO_RECORD, COVERAGE_UNSCANNED)
 
-# The whole vocabulary of the "evidence" field. Mirrored by the schema's enum,
-# which test_verify pins to this tuple - the two drifting apart is how a
-# consumer ends up filtering on a value nothing emits.
-CVE_EVIDENCE = ("cve-status", "patch-file", "cve-check")
+# sbom-cve-check names each export after the SBOM it scanned, with the
+# extension from SBOM_CVE_CHECK_EXPORT_CVECHECK[ext], and deploys it to
+# ${DEPLOY_DIR_IMAGE}. This layer scans the whole build in one pass, through
+# OE-core's meta-world-recipe-sbom, so there is normally exactly one.
+MANIFEST_SUFFIX = ".sbom-cve-check.yocto.json"
+WORLD_SBOM_NAME = "world-recipe-sbom"
+WORLD_MANIFEST = WORLD_SBOM_NAME + MANIFEST_SUFFIX
 
-# Where do_kernel_cve_improve writes, under CVE_CHECK_DIR and under each
-# multiconfig subdirectory of it. Named here because the recipe and the
-# standalone reporter must agree on it.
-OVERLAY_DIRNAME = "kernel-improved"
-
-# The CVE_PRODUCT kernel.bbclass gives every kernel recipe. What makes a record
-# a kernel's, and so what carries "kernel_filtered".
-KERNEL_PRODUCT = "linux_kernel"
-
-def is_kernel_entry(entry):
-    """Whether a cve-check entry describes a kernel, from its products."""
-    products = entry.get("products")
-    return isinstance(products, list) and any(
-        isinstance(p, dict) and p.get("product") == KERNEL_PRODUCT
-        for p in products)
-
-# Files every kernel build compiles, as the CNA's programFiles name them.
-KERNEL_TREE_SOURCES = ("init/main.c", "include/linux/module.h")
-
-def spdx_compiled_sources(doc):
-    """The compiled-source list improve_kernel_cve_report.py reads from a
-    recipe SPDX document, normalized as it does: everything up to and
-    including the first "/" dropped, a name without one kept whole.
-    """
-    if not isinstance(doc, dict):
-        return set()
-    if doc.get("spdxVersion") == "SPDX-2.2":
-        names = [f.get("fileName", "") for f in doc.get("files") or []
-                 if isinstance(f, dict) and "SOURCE" in (f.get("fileTypes") or [])]
-    elif "@graph" in doc:
-        names = [n.get("name", "") for n in doc.get("@graph") or []
-                 if isinstance(n, dict)
-                 and n.get("software_primaryPurpose") == "source"]
-    else:
-        names = []
-    return {n[n.find("/") + 1:] for n in names if isinstance(n, str)}
-
-def is_kernel_tree(compiled):
-    """Whether a compiled-source list is a kernel tree the CNA's programFiles
-    can match.
-
-    The script compares those paths exactly, and every recipe document lists
-    its SRC_URI files (defconfig, config fragments) as sources, so a kernel
-    built without debug info has a list that matches nothing and every
-    in-range CVE that names its files comes out not compiled. sbom-cve-check
-    refuses a kernel list on the same two files; its "*.mod.c" alternative is
-    left out because it says nothing about the path prefix the exact match
-    depends on.
-
-    What this cannot tell apart: with SPDX_INCLUDE_COMPILED_SOURCES set and no
-    debug info, oe-core lists the whole patched tree as compiled, so the list
-    passes and the script finds every programFiles path compiled. Such a
-    kernel is marked filtered with nothing filtered out. Only set that switch
-    on a kernel built with DWARF.
-    """
-    return any(path in compiled for path in KERNEL_TREE_SOURCES)
-
-def _overlaid(cve_dir, overlay_dir):
-    """cve_dir's *_cve.json, each paired with whether it came from overlay_dir:
-    a file there replaces the same-named one rather than adding to it.
-    """
-    by_name = {
-        os.path.basename(p): (p, False)
-        for p in glob.glob(os.path.join(cve_dir, "*_cve.json"))
-    }
-    if overlay_dir:
-        by_name.update(
-            (os.path.basename(p), (p, True))
-            for p in glob.glob(os.path.join(overlay_dir, "*_cve.json"))
-        )
-    return [by_name[name] for name in sorted(by_name)]
+def find_manifests(path):
+    """Manifests under `path`, which may be one file or a directory of them."""
+    if os.path.isdir(path):
+        return sorted(glob.glob(os.path.join(path, "*" + MANIFEST_SUFFIX)))
+    return [path] if os.path.exists(path) else []
 
 _FILTERED_COUNTER = {
     "Unpatched": "unpatched_cves",
@@ -308,61 +341,8 @@ _FILTERED_COUNTER = {
     "Ignored": "ignored_cves",
 }
 
-def _evidence(issue, status, backported):
-    """Who decided this issue's status. See the README's "Evidence" section for
-    why the distinction is the point of the patched half.
-
-    backported is the recipe's set of CVEs fixed by a patch it applies, from
-    avocado-cve-backports.bbclass. Empty when the class is not inherited, and
-    the patch-file half then folds back into "cve-check" - a build that says
-    less rather than one that guesses.
-    """
-    if issue.get("detail"):
-        return CVE_EVIDENCE[0]
-    if status != "Patched":
-        return None
-    return CVE_EVIDENCE[1] if issue.get("id") in backported else CVE_EVIDENCE[2]
-
-def filtered_counts(counts, status=None):
-    """The counters naming what a document left out, as "N status" phrases.
-
-    Shared so the recipe's build log and the standalone run cannot drift into
-    describing the same numbers differently. At All nothing of the three
-    statuses is left out - those counters name what is listed - so only a
-    status cve-check never emits is.
-    """
-    keys = (("unknown_status_cves",) if status == STATUS_ALL
-            else ("unpatched_cves", "patched_cves", "ignored_cves",
-                  "unknown_status_cves"))
-    return ", ".join(
-        "%d %s" % (counts[k], k[:-len("_cves")].replace("_", " "))
-        for k in keys
-        if counts.get(k)
-    )
-
-def parse_statuses(value):
-    """The requested statuses, in the order given and deduplicated.
-
-    "Unpatched Unpatched" asks for one document; without this it would write
-    the same path twice. Raises ValueError naming every status cve-check never
-    emits, so a caller can report them all at once.
-    """
-    statuses = list(dict.fromkeys((value or "").split()))
-    if not statuses:
-        raise ValueError(
-            "no status given; expected one or more of %s"
-            % ", ".join(REPORT_STATUSES)
-        )
-    unknown = [st for st in statuses if st not in REPORT_STATUSES]
-    if unknown:
-        raise ValueError(
-            "%s: not a status a report can list; expected one or more of %s"
-            % (", ".join(repr(u) for u in unknown), ", ".join(REPORT_STATUSES))
-        )
-    return statuses
-
 def _strip_pe(version):
-    """Drop the EXTENDPE prefix cve-check puts in front of PV, as in
+    """Drop the EXTENDPE prefix the manifest can carry in front of PV, as in
     "1_1.20.0".
     """
     epoch, sep, rest = version.partition("_")
@@ -370,75 +350,154 @@ def _strip_pe(version):
         return rest
     return version
 
-def _has_cve_record(entry):
-    """Whether the NVD holds any CVE record for this entry's products.
+class Coverage:
+    """What the manifests say about each build beyond its CVEs.
 
-    False is a scan result, not the absence of one: cve-check looked the
-    product up and the database had nothing under that name. Do not use it to
-    decide whether a recipe was scanned - presence of the entry decides that.
+    seen       builds with at least one readable entry at a version this
+               build has
+    matched    of those, the ones where some such entry matched a CVE record:
+               a non-empty "issue" list
+    assessed   of those, the ones where some such entry carried an issue with
+               a status this report knows
+    versions   build id -> the versions of this build those entries name
     """
+
+    def __init__(self):
+        self.seen = set()
+        self.matched = set()
+        self.assessed = set()
+        self.versions = {}
+
+    @property
+    def no_record(self):
+        """Scanned, and every copy came back with nothing matched.
+
+        sbom-cve-check exports an entry for every component it scanned, with an
+        empty "issue" list when no CVE record names its identifiers or it has
+        none. cvesInRecord adds nothing: the tool sets it from that same list.
+        """
+        return self.seen - self.matched
+
+# What sbom-cve-check 1.4.0 writes for a CVE its compiled-source filter drops:
+# the record names the files the fix touches and none is in the build's list of
+# sources (analysis/compiled_sources.py). A recipe's own CVE_STATUS can carry the
+# same detail, with its own reason as the description, so the description
+# tells them apart. Matching the exact text alone would fail open if a scanner
+# bump reworded it, so any description that speaks of compiling, or none at
+# all, is read as the filter's too: a recipe's own reason that does is turned
+# as well, which errs on the affected side.
+COMPILED_SOURCE_DETAIL = "not-applicable-config"
+COMPILED_SOURCE_DESCRIPTION = "vulnerable_code_not_present: Source code not compiled by config"
+COMPILED_SOURCE_WORD = "compiled"
+# The CPE product of a kernel. The scanner uses a kernel's list only when it
+# names files every kernel build compiles, so only a real source walk passes.
+KERNEL_PRODUCT = "linux_kernel"
+
+def trusts_compiled_sources(build, products, compiled_sources):
+    """Whether the compiled-source filter's result stands for this build.
+
+    The scanner reads the build's source files as the recipe's compiled sources.
+    A recipe built with SPDX_INCLUDE_COMPILED_SOURCES lists what its build
+    compiled; any other lists only what it fetched, so a CVE in a file it never
+    fetched by name reads as not compiled. compiled_sources tells, for a build
+    id, whether it was built with the setting, or is None when the report does
+    not know it (a report written before it carried the flag): then only
+    kernels are trusted, which is every recipe the setting was ever made for,
+    and for which the scanner rejects a list that did not come from a source
+    walk.
+
+    do_cve_report reads the setting from its own datastore, which sees the
+    same :pn- lines a recipe's parse does. A recipe that turns it off in its
+    own parse (linux-yocto with module-signing) writes no source walk, and as
+    a kernel its fetched-only list is rejected by the scanner anyway.
+    """
+    if compiled_sources is None:
+        return KERNEL_PRODUCT in products
+    return bool(compiled_sources(build))
+
+def _is_compiled_source_ignore(issue):
+    if issue.get("status") != "Ignored" or issue.get("detail") != COMPILED_SOURCE_DETAIL:
+        return False
+    description = issue.get("description")
+    return (not isinstance(description, str) or not description
+            or COMPILED_SOURCE_WORD in description.lower())
+
+def _listed_status(item, status):
+    """A listed CVE's status: its own at status All, else the report's."""
+    return item.get("status", status)
+
+def _settle(cves, status, stats):
+    """The CVEs a record lists at the report's status, out of the one that
+    stood for each id across every entry, the rest counted as filtered.
+    Filtering after the merge keeps a CVE that one entry has at this status
+    and another at a worse one out of a report of the first status, where it
+    would contradict the All report."""
+    if status == STATUS_ALL:
+        return cves
+    kept = []
+    for cve in cves:
+        if cve["status"] == status:
+            # Implied by the report's own "status".
+            del cve["status"]
+            kept.append(cve)
+        else:
+            stats[_FILTERED_COUNTER[cve["status"]]] += 1
+    return kept
+
+# The detail an Ignored CVE carries when upstream will not fix it, which the
+# consumer binds as affected.
+WONTFIX_DETAIL = "upstream-wontfix"
+
+def _severity(item, status):
+    """How bad a listed CVE is, for two entries of one record that disagree, by
+    the consumer's verdict: affected (Unpatched outright, and Ignored as
+    upstream-wontfix), then Unpatched this report turned from an untrusted
+    compiled-source Ignored, then anything else. A tie keeps the entry read
+    first, and manifests are read in sorted order."""
+    listed = _listed_status(item, status)
+    if listed == "Unpatched":
+        return 1 if "scanner" in item else 2
+    detail = item.get("detail")
+    if (listed == "Ignored" and isinstance(detail, str)
+            and detail.split(":", 1)[0].strip() == WONTFIX_DETAIL):
+        return 2
+    return 0
+
+def _entry_products(entry):
     products = entry.get("products")
-    if not isinstance(products, list) or not products:
-        return True
-    return any(
-        not isinstance(p, dict) or p.get("cvesInRecord") != "No" for p in products
-    )
+    if not isinstance(products, list):
+        return set()
+    return {p["product"] for p in products
+            if isinstance(p, dict) and isinstance(p.get("product"), str)}
 
-def read_cve_data(cve_dir, recipe_versions, stats, status="Unpatched",
-                  summary=True, backports=None, alt_cve_dirs=(),
-                  overlay_dir=None):
-    """Join the per-recipe cve-check results into one recipe -> CVEs map.
+def read_cve_data(manifests, builds, stats, status="Unpatched", summary=True,
+                  compiled_sources=None):
+    """The build id -> record map, and the Coverage the manifests give.
 
-    alt_cve_dirs are the per-multiconfig subdirectories
-    avocado-multikernel.bbclass merges into CVE_CHECK_DIR. A recipe they hold
-    at a second version becomes an alt_versions record rather than being merged
-    into the entry, so the shipped kernel's CVE list stays the shipped
-    kernel's.
+    builds is read_trees' map. An entry belongs to the build it is named after:
+    "<mc>:<recipe>" to that alternate build, any other name to the default
+    multiconfig's build of that recipe. One for a build with no package data
+    (a native, a deploy-only recipe) adds that build to builds, unpackaged.
 
-    overlay_dir is do_kernel_cve_improve's output: a file there replaces the
-    same-named one in cve_dir rather than adding to it, so cve-check's own
-    result stays on disk beside the improved copy and the two stay comparable.
-    Each alt dir's overlay is its own OVERLAY_DIRNAME subdirectory, because
-    each multiconfig's kernel is filtered on its own compiled sources.
-
-    Every kernel record, entry or alt_versions, carries "kernel_filtered":
-    whether its CVEs came from an overlay. A kernel the filter could not reach
-    (no CNA data, no compiled-source list) is false, so a consumer can tell
-    its raw version-only count from a filtered one.
-
-    Two versions in cve_dir itself are still merged by id: CVE_CHECK_DIR is
-    never pruned, so a result left by an earlier build at an older PV is
-    indistinguishable from a current one. Only a subdirectory says a second
-    multiconfig built this now.
+    compiled_sources is a function telling whether a build id's
+    compiled-source list may be trusted, or None (see trusts_compiled_sources).
+    Any other build's CVE the filter dropped is listed as Unpatched with no
+    detail (the filter replaced the scanner's version result, so which one it
+    was is unknown), with what the scanner said under "scanner".
     """
     fields = (
         CVE_FIELDS
         if summary
         else tuple(f for f in CVE_FIELDS if f not in CVE_SUMMARY_FIELDS)
     )
-    listed = set(CVE_STATUSES) if status == STATUS_ALL else {status}
-    recipes = {}
-    scanned = set()
-    with_record = set()
-    # The version the default multiconfig built each recipe at, recorded
-    # whether or not its entry carried a CVE at this status. An entry is what
-    # says which version ships, and one with no issue at this status writes
-    # none - so recipes alone cannot answer that for the alt merge below.
-    default_versions = {}
-    backports = backports or {}
+    coverage = Coverage()
+    # {build id: record}, in manifest order.
+    records = {}
 
-    # Whether the default multiconfig's record of each kernel recipe was
-    # filtered, for the entry the alt merge below creates when that record
-    # carried no CVE at this status.
-    default_filtered = {}
-
-    paths = [(p, False, o) for p, o in _overlaid(cve_dir, overlay_dir)]
-    for alt_dir in alt_cve_dirs or ():
-        paths += [(p, True, o) for p, o in _overlaid(
-            alt_dir, os.path.join(alt_dir, OVERLAY_DIRNAME))]
+    paths = sorted(manifests)
     stats.cve_files = len(paths)
 
-    for path, is_alt, from_overlay in paths:
+    for path in paths:
         try:
             with open(path) as f:
                 data = json.load(f)
@@ -452,24 +511,23 @@ def read_cve_data(cve_dir, recipe_versions, stats, status="Unpatched",
             stats.cve_files_unreadable += 1
             continue
 
+        # A malformed entry costs that entry, not the manifest: the whole build
+        # is described by a single file here, and treating one bad record as an
+        # unreadable file would make cve_files_unreadable >= cve_files - the
+        # "nothing was scanned" condition - out of a report that scanned
+        # everything else fine.
         for entry in entries:
             name = entry.get("name")
             version = entry.get("version", "")
             if not isinstance(name, str) or not name or not isinstance(version, str):
-                stats.cve_files_unreadable += 1
-                break
+                stats.entries_unreadable += 1
+                continue
 
-            # Presence of an entry is what separates a recipe something
-            # examined from one nothing looked at, so this is recorded before
-            # the stale-version drop below: those recipes were scanned, just at
-            # a version this build does not have. cvesInRecord says something
-            # narrower - the NVD holds no record for the product - which is
-            # tracked separately and must not be read as unscanned.
-            scanned.add(name)
-            if _has_cve_record(entry):
-                with_record.add(name)
-
-            known = recipe_versions.get(name)
+            # An entry scanned at a version this build does not have says
+            # nothing about the version it does have, so it does not count as
+            # seen: a build with no other entry is unscanned.
+            build = builds.get(name)
+            known = build["keys"] if build else None
             stripped = _strip_pe(version)
             if not known:
                 version = stripped
@@ -479,238 +537,174 @@ def read_cve_data(cve_dir, recipe_versions, stats, status="Unpatched",
                     continue
                 version = stripped
 
-            kernel = is_kernel_entry(entry)
-            if not is_alt:
-                default_versions.setdefault(name, version)
-                if kernel:
-                    default_filtered.setdefault(name, from_overlay)
-
-            raw_issues = entry.get("issue", [])
+            # sbom-cve-check always writes the key, empty when nothing matched.
+            # Without it the entry says nothing, which is not "no record". An
+            # id is the key two entries' CVEs are merged on, so it must be one.
+            raw_issues = entry.get("issue")
             if not isinstance(raw_issues, list) or not all(
-                isinstance(i, dict) for i in raw_issues):
-                stats.cve_files_unreadable += 1
-                break
+                isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"]
+                for i in raw_issues):
+                stats.entries_unreadable += 1
+                continue
 
+            if build is None:
+                mc, recipe = split_build_id(name)
+                build = builds[name] = _new_build(recipe, mc, False)
+                del build["pvs"]
+                build["version"] = version
+
+            coverage.seen.add(name)
+            coverage.versions.setdefault(name, set()).add(version)
+            if raw_issues:
+                coverage.matched.add(name)
+
+            trusted = trusts_compiled_sources(name, _entry_products(entry), compiled_sources)
             issues = []
-            seen_here = set()
             for issue in raw_issues:
                 issue_status = issue.get("status")
-                if issue_status in listed:
-                    # An id repeated inside one entry is one CVE, the same as
-                    # one repeated across two entries - see the merge below.
-                    # Dropping it here covers both, and covers the first entry
-                    # for a recipe, which the merge never sees.
-                    if issue.get("id") in seen_here:
-                        continue
-                    seen_here.add(issue.get("id"))
-                    kept = {k: issue[k] for k in fields if k in issue}
-                    if status == STATUS_ALL:
-                        # One status is implied by the document's own "status"
-                        # at any other value; a document of every status has
-                        # to say which each CVE is.
-                        kept["status"] = issue_status
-                    # Read off the raw issue, not off kept: --no-summary drops
-                    # prose, never what decided a status. Off the issue's own
-                    # status, which is the document's except at All.
-                    evidence = _evidence(issue, issue_status,
-                                         backports.get(name, ()))
-                    if evidence:
-                        kept["evidence"] = evidence
-                    issues.append(kept)
-                    continue
-
-                # At All only a status cve-check never emits gets here: the
-                # three are listed, and their counters are taken from the
-                # finished document below, after the repeated ids a merge
-                # drops.
-                counter = _FILTERED_COUNTER.get(issue_status)
-                if counter:
-                    stats[counter] += 1
-                else:
+                scanner = None
+                if not trusted and _is_compiled_source_ignore(issue):
+                    # The report's contract requires all three keys.
+                    scanner = {k: issue.get(k, "") for k in ("status", "detail", "description")}
+                    issue = {k: v for k, v in issue.items() if k not in scanner}
+                    issue_status = "Unpatched"
+                if issue_status not in CVE_STATUSES:
                     stats.unknown_status_cves += 1
+                    continue
+                coverage.assessed.add(name)
+                # Every status is kept until all entries are read, and the
+                # report's status applied to the CVE that stands (_settle).
+                item = {k: issue[k] for k in fields if k in issue}
+                if scanner:
+                    item["scanner"] = scanner
+                item["status"] = issue_status
+                issues.append(item)
 
             if not issues:
                 continue
 
-            packaged = name in recipe_versions
-            existing = recipes.get(name)
-            default_version = default_versions.get(name)
-            if is_alt and default_version is not None and version != default_version:
-                # Merging by id would file this version's CVEs under the other
-                # version's number.
-                #
-                # packaged is the entry's: the stale drop above has already
-                # established that pkgdata knows this version. scope is not -
-                # build_report fills it from this version's own packages.
-                if existing is None:
-                    # The default multiconfig built this recipe but carried no
-                    # CVE at this status, so nothing recorded it. Its version is
-                    # still the one that ships, so the entry is created at that
-                    # version and the alt hangs off it rather than replacing it.
-                    existing = recipes[name] = {
-                        "version": default_version,
-                        "packaged": packaged,
-                        "cves": [],
-                    }
-                    if name in default_filtered:
-                        existing["kernel_filtered"] = default_filtered[name]
-                    if packaged:
-                        stats.packaged_recipes += 1
-                alt = next(
-                    (a for a in existing.setdefault("alt_versions", [])
-                     if a["version"] == version),
-                    None,
-                )
-                if alt is None:
-                    if not existing["alt_versions"]:
-                        stats.alt_recipes += 1
-                    alt = {"version": version, "packaged": packaged, "cves": []}
-                    if kernel:
-                        alt["kernel_filtered"] = from_overlay
-                    existing["alt_versions"].append(alt)
-                seen_ids = {c.get("id") for c in alt["cves"]}
-                added = [c for c in issues if c.get("id") not in seen_ids]
-                alt["cves"].extend(added)
-                stats.alt_cves += len(added)
-                continue
+            record = records.get(name)
+            if record is None:
+                record = records[name] = {"version": version, "cves": []}
+            # Two entries for one build: a directory of manifests, where a
+            # per-image export sits beside the world one, or a multilib
+            # variant. Merge by CVE id rather than overwrite, or the counts
+            # would keep the CVEs the report body just lost. Where two entries
+            # disagree on a CVE the worse status stands (_severity), whichever
+            # manifest came first.
+            at = {c.get("id"): n for n, c in enumerate(record["cves"])}
+            for item in issues:
+                n = at.get(item.get("id"))
+                if n is None:
+                    at[item.get("id")] = len(record["cves"])
+                    record["cves"].append(item)
+                elif _severity(item, status) > _severity(record["cves"][n], status):
+                    record["cves"][n] = item
 
-            if existing is not None:
-                # Two entries for one recipe - two files naming it, or two
-                # entries in one file. Overwriting would leave the counters
-                # holding the replaced entry's CVEs, and a report whose counts
-                # exceed what it carries fails its own check as malformed,
-                # which no setting overrides. Merge instead, by id: the same
-                # CVE reported twice is one CVE.
-                #
-                # The version already recorded stands, and the merged CVEs are
-                # carried under it. Entries at two versions only reach here
-                # unpackaged: a packaged recipe has a known version, and an
-                # entry at any other one was dropped as stale above. Nothing
-                # this build ships is described by that version, so the first
-                # is as good as the second - first meaning first in sorted
-                # filename order, then file order, which makes it stable
-                # across runs rather than correct.
-                seen_ids = {c.get("id") for c in existing["cves"]}
-                added = [c for c in issues if c.get("id") not in seen_ids]
-                existing["cves"].extend(added)
-                stats.cves += len(added)
-                if packaged:
-                    stats.packaged_cves += len(added)
-                continue
+    for name in list(records):
+        records[name]["cves"] = _settle(records[name]["cves"], status, stats)
+        if not records[name]["cves"]:
+            del records[name]
+    return records, coverage
 
-            recipes[name] = {
-                "version": version,
-                "packaged": packaged,
-                "cves": issues,
-            }
-            if kernel:
-                recipes[name]["kernel_filtered"] = from_overlay
-            stats.cves += len(issues)
+REPORT_VERSION = "2"
+# The versions build_report_from_anchor reads.
+ANCHOR_VERSIONS = ("1", "2")
 
-            if packaged:
-                stats.packaged_recipes += 1
-                stats.packaged_cves += len(issues)
+class AnchorUnsupported(ValueError):
+    """A version 1 report of a build with alternate multiconfig content. Its
+    feed document names no build apart, and the report already filed the
+    alternate builds by recipe and version, so a rebuild from it would carry
+    version 1's binding in version 2's shape."""
 
-    stats.recipes = len(recipes)
-    if status == STATUS_ALL:
-        # What the document lists, counted off the document: a CVE repeated
-        # across two entries is one CVE, and a counter taken while reading
-        # would count it twice and disagree with the report it sits in.
-        for record in recipes.values():
-            for each in [record] + record.get("alt_versions", []):
-                for cve in each["cves"]:
-                    stats[_FILTERED_COUNTER[cve["status"]]] += 1
-    # cvesInRecord "No" means no record matched, not that none exists:
-    # cve-check.bbclass skips the products of a CVE it ignored or found
-    # already patched, so at AVOCADO_CVE_REPORT_STATUS "Patched" or "Ignored" a
-    # recipe can carry issues and still be written with no record on every
-    # product. Reporting it as having none while its CVEs sit in "recipes"
-    # would put it in two legs of the partition at once, so what the report
-    # carries decides.
-    return recipes, scanned, scanned - with_record - set(recipes)
+def build_report(manifests, pkgdata_dirs, machine=None, status="Unpatched", summary=True,
+                 alt_trees=(), compiled_sources=None, not_covered=None, merge_order=()):
+    """alt_trees are the alternate multiconfigs' (mc, pkgdata_dir, recipes),
+    read after pkgdata_dirs; see read_trees. compiled_sources names the
+    recipes whose every build was built with SPDX_INCLUDE_COMPILED_SOURCES, or
+    is a function of (mc, recipe) telling whether that build was, asked for
+    every build in package data, or is None when that is not known; see
+    trusts_compiled_sources. not_covered is
+    {build id: reason} for the alternate builds the feed document left out
+    (not_covered_builds). The report carries both per build. merge_order
+    lists the alternate builds in AVOCADO_MULTIKERNEL_MC_RECIPES order; see
+    read_trees."""
+    if status not in REPORT_STATUSES:
+        raise ValueError(
+            "unknown CVE status %r; expected one of %s"
+            % (status, ", ".join(REPORT_STATUSES))
+        )
 
-def read_optouts(optout_dir):
-    """Read the opt-out markers avocado-cve-optout.bbclass writes beside the
-    cve-check results.
+    not_covered = dict(not_covered or {})
+    stats = Stats()
+    builds, packages = read_trees(pkgdata_dirs, alt_trees, stats, merge_order)
+    trust = None
+    if compiled_sources is not None:
+        # Decided per build in package data, as the build asks: the flags on
+        # those builds are then all a rebuild needs to trust the same ones.
+        # Any other build, one only a scan entry names, is not trusted.
+        if callable(compiled_sources):
+            asked = compiled_sources
+        else:
+            named = set(compiled_sources)
+            asked = lambda _mc, recipe: recipe in named
+        trust = _build_trust(bid for bid, b in builds.items()
+                             if asked(b["mc"], b["recipe"]))
+    return _assemble(manifests, builds, packages, stats, machine, status, summary,
+                     trust, not_covered)
 
-    Returns (declared, unreadable): a recipe name -> reason map, and the number
-    of markers that could not be read. A recipe with no cve-check result and no
-    marker was not scanned and nothing says why, which is the case worth
-    failing a build over; the reason string is carried so the failure can say
-    which mechanism a declared opt-out used.
+def _build_trust(bids):
+    trusted = frozenset(bids)
+    return lambda bid: bid in trusted
 
-    Deliberately not part of build_report: the markers explain the report
-    rather than belonging to it, and the version 1 envelope is frozen.
-    """
-    declared = {}
-    unreadable = 0
+def not_covered_builds(coverage_record):
+    """{build id: reason} of the alternate builds a feed coverage record lists
+    in alt_not_covered. A malformed list entry names no multiconfig, so no
+    build, and is left out. One that names a build gives its reason, which
+    the report carries as "not_covered"."""
+    found = {}
+    entries = coverage_record.get("alt_not_covered") if isinstance(coverage_record, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError("the coverage record has no alt_not_covered list")
+    for item in entries:
+        if not isinstance(item, dict):
+            raise ValueError("alt_not_covered holds %r, not an object" % (item,))
+        mc, recipe, reason = item.get("mc"), item.get("recipe"), item.get("reason")
+        if not all(isinstance(v, str) for v in (mc, recipe, reason)):
+            raise ValueError("alt_not_covered holds %r" % (item,))
+        if mc and recipe:
+            if not reason:
+                raise ValueError("alt_not_covered gives %s:%s no reason" % (mc, recipe))
+            found.setdefault(build_id(mc, recipe), reason)
+    return found
 
-    for path in sorted(glob.glob(os.path.join(optout_dir, "*_optout.json"))):
-        try:
-            with open(path) as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            unreadable += 1
-            continue
-
-        if not isinstance(data, dict):
-            unreadable += 1
-            continue
-
-        name = data.get("name")
-        reason = data.get("reason")
-        if not isinstance(name, str) or not name or not isinstance(reason, str):
-            unreadable += 1
-            continue
-
-        declared[name] = reason
-
-    return declared, unreadable
-
-def read_backports(backports_dir):
-    """Read the backport markers avocado-cve-backports.bbclass writes beside
-    the cve-check results.
-
-    Returns (backports, unreadable): a recipe name -> set of CVE ids fixed by a
-    patch that recipe applies, and the number of markers that would not parse.
-
-    An empty map is not an error, and is what a tree built before the class was
-    inherited looks like: every patched issue then reports the "cve-check"
-    evidence it would have had anyway. Absence of a marker never means a recipe
-    has no backports, only that nothing recorded them - which is why this
-    cannot be turned into a coverage check the way read_optouts() is.
-    """
-    backports = {}
-    unreadable = 0
-
-    for path in sorted(glob.glob(os.path.join(backports_dir, "*_backports.json"))):
-        try:
-            with open(path) as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            unreadable += 1
-            continue
-
-        if not isinstance(data, dict):
-            unreadable += 1
-            continue
-
-        name = data.get("name")
-        cves = data.get("cves")
-        if (not isinstance(name, str) or not name
-                or not isinstance(cves, list)
-                or not all(isinstance(c, str) and c for c in cves)):
-            unreadable += 1
-            continue
-
-        backports[name] = set(cves)
-
-    return backports, unreadable
+def unscanned_alternates(report):
+    """The alternate builds of a version 2 report that came back unscanned
+    though the feed document did not leave them out, sorted. Each binds as
+    build-unscanned, so a scan that lost one is worth a warning."""
+    return sorted(
+        bid for bid, build in (report.get("builds") or {}).items()
+        if split_build_id(bid)[0] and isinstance(build, dict)
+        and build.get("coverage") == COVERAGE_UNSCANNED and "not_covered" not in build)
 
 def packages_digest(packages):
-    """Fingerprint of the package set. Consumers re-derive it, so the input
-    format is part of the frozen contract.
-    """
+    """sha256 over each package build, sorted by name, version and
+    multiconfig: "name\\trecipe\\tversion\\n" for the default multiconfig's,
+    "name\\trecipe\\tversion\\tmc\\n" for an alternate's. A build of one tree
+    gets the same digest a version 1 report of it carried."""
+    rows = []
+    for name, entries in packages.items():
+        for entry in entries:
+            mc, recipe = split_build_id(entry["build"])
+            rows.append((name, entry["version"], mc, recipe))
+    digest = hashlib.sha256()
+    for name, version, mc, recipe in sorted(rows):
+        line = "%s\t%s\t%s\n" % (name, recipe, version) if not mc else \
+            "%s\t%s\t%s\t%s\n" % (name, recipe, version, mc)
+        digest.update(line.encode())
+    return "sha256:" + digest.hexdigest()
+
+def _packages_digest_v1(packages):
     digest = hashlib.sha256()
     for name in sorted(packages):
         pkg = packages[name]
@@ -719,87 +713,345 @@ def packages_digest(packages):
         )
     return "sha256:" + digest.hexdigest()
 
-REPORT_VERSION = "1"
+def _anchor_error(path, what):
+    return ValueError("%s: %s" % (path, what))
 
-def build_report(
-    cve_dir,
-    pkgdata_dirs,
-    machine=None,
-    status="Unpatched",
-    summary=True,
-    manifest_paths=(),
-    boot_chain=(),
-    backports=None,
-    alt_cve_dirs=(),
-    overlay_dir=None,
-):
+def _is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+def _anchor_common(anchor, path, carried_keys):
+    for key in ("machine", "distro_version"):
+        value = anchor.get(key)
+        if key in anchor and not (isinstance(value, str) and value):
+            raise _anchor_error(path, "%s is malformed" % key)
+    counts = anchor.get("counts")
+    if not isinstance(counts, dict):
+        raise _anchor_error(path, "counts is missing")
+    carried = {}
+    for key in carried_keys:
+        if not _is_count(counts.get(key)):
+            raise _anchor_error(path, "counts.%s is missing or malformed" % key)
+        carried[key] = counts[key]
+    return carried
+
+class _AnchorParts:
+    """What a rebuild takes from a previous report: the packaged builds, the
+    package builds, the counters pkgdata set, the compiled-source trust, the
+    builds left out of the document, whether CVE descriptions were kept and
+    the builds whose version is a guess the rescan may settle."""
+
+    def __init__(self, builds, packages, carried, trust, not_covered, summary,
+                 guessed=()):
+        self.builds = builds
+        self.packages = packages
+        self.carried = carried
+        self.trust = trust
+        self.not_covered = not_covered
+        self.summary = summary
+        self.guessed = guessed
+
+def _anchor_v2(anchor, path):
+    records = anchor.get("builds")
+    if not isinstance(records, dict) or not records:
+        raise _anchor_error(path, "builds is missing, empty or malformed")
+    builds = {}
+    flags = {}
+    not_covered = {}
+    for bid, record in records.items():
+        ok = (isinstance(bid, str) and isinstance(record, dict)
+              and isinstance(record.get("recipe"), str) and record["recipe"]
+              and isinstance(record.get("mc"), str)
+              and bid == build_id(record["mc"], record["recipe"])
+              and isinstance(record.get("version"), str)
+              and isinstance(record.get("packaged"), bool)
+              and record.get("coverage") in COVERAGES)
+        # Required on a packaged build, as without them every scan entry of
+        # its name would pass the stale-version check; empty is a package
+        # pkgdata gives no version.
+        if ok and record["packaged"] and "version_keys" not in record:
+            raise _anchor_error(path, "builds[%r] is packaged and has no version_keys"
+                                % (bid,))
+        keys = record.get("version_keys", []) if ok else None
+        if ok and not (isinstance(keys, list) and all(isinstance(k, str) and k for k in keys)):
+            ok = False
+        if ok and "compiled_sources" in record and not isinstance(record["compiled_sources"], bool):
+            ok = False
+        if ok and "not_covered" in record and not (
+                isinstance(record["not_covered"], str) and record["not_covered"]):
+            ok = False
+        if not ok:
+            raise _anchor_error(path, "builds[%r] is malformed" % (bid,))
+        if "compiled_sources" in record:
+            flags[bid] = record["compiled_sources"]
+        if "not_covered" in record:
+            not_covered[bid] = record["not_covered"]
+        # Only what pkgdata said is carried; the scan says the rest again.
+        if record["packaged"]:
+            build = _new_build(record["recipe"], record["mc"], True)
+            del build["pvs"]
+            build["keys"] = set(keys)
+            build["version"] = record["version"]
+            builds[bid] = build
+    if flags and len(flags) != len(records):
+        raise _anchor_error(path, "compiled_sources is on some builds and not others")
+    trust = None
+    if flags:
+        trust = _build_trust(bid for bid, flag in flags.items()
+                             if flag and records[bid]["packaged"])
+
+    packages_in = anchor.get("packages")
+    if not isinstance(packages_in, dict) or not packages_in:
+        raise _anchor_error(path, "packages is missing, empty or malformed")
+    packages = {}
+    for name, entries in packages_in.items():
+        if not (isinstance(name, str) and isinstance(entries, list) and entries):
+            raise _anchor_error(path, "packages[%r] is malformed" % (name,))
+        seen = set()
+        for entry in entries:
+            # An empty version is a package pkgdata gives none, which no RPM
+            # joins; a version 1 report kept it, and its digest covers it.
+            if not (isinstance(entry, dict) and isinstance(entry.get("version"), str)
+                    and isinstance(entry.get("build"), str) and entry["build"] in builds):
+                raise _anchor_error(path, "packages[%r] names no packaged build: %r"
+                                    % (name, entry))
+            key = normalize_version(entry["version"])
+            if key in seen:
+                raise _anchor_error(path, "packages[%r] lists version %s twice"
+                                    % (name, entry["version"]))
+            seen.add(key)
+        packages[name] = [{"version": e["version"], "build": e["build"]} for e in entries]
+    if anchor.get("packages_digest") != packages_digest(packages):
+        raise _anchor_error(path, "packages do not match packages_digest")
+
+    summary = anchor.get("summary", True)
+    if not isinstance(summary, bool):
+        raise _anchor_error(path, "summary is malformed")
+    carried = _anchor_common(anchor, path, ("pkgdata_unreadable", "package_collisions",
+                                            "shared_package_builds"))
+    return _AnchorParts(builds, packages, carried, trust, not_covered, summary)
+
+def _anchor_v1(anchor, path, alternates=()):
+    """A version 1 report of one tree, upgraded: every package is the default
+    multiconfig's build of its recipe. Refused, as AnchorUnsupported, for a
+    machine with alternate multiconfigs (alternates), and for a report with
+    alternate multiconfig content. A version 1 report need not show that
+    content: a recipe only an alternate built, an alternate at the default's
+    version, and any report from before alt_packages leave no mark, so the
+    caller's word that the machine builds alternates decides."""
+    given = sorted(set(alternates))
+    if "recipe_versions" not in anchor:
+        raise _anchor_error(
+            path, "no recipe_versions; the build was scanned before the report "
+            "carried them, so it cannot be rebuilt from a later scan")
+
+    packages_in = anchor.get("packages")
+    if not isinstance(packages_in, dict) or not packages_in or not all(
+            isinstance(n, str) and isinstance(p, dict)
+            and all(isinstance(p.get(k), str) for k in ("recipe", "version", "origin"))
+            for n, p in packages_in.items()):
+        raise _anchor_error(path, "packages is missing, empty or malformed")
+
+    versions = anchor["recipe_versions"]
+    if not isinstance(versions, dict) or not all(
+            isinstance(v, list) and v and all(isinstance(x, str) and x for x in v)
+            for v in versions.values()):
+        raise _anchor_error(path, "recipe_versions is malformed")
+
+    if anchor.get("packages_digest") != _packages_digest_v1(packages_in):
+        raise _anchor_error(path, "packages do not match packages_digest")
+
+    records = anchor.get("recipes")
+    if records is not None and not isinstance(records, dict):
+        raise _anchor_error(path, "recipes is malformed")
+    records = records or {}
+    alt_packages = anchor.get("alt_packages", {})
+    if not isinstance(alt_packages, dict):
+        raise _anchor_error(path, "alt_packages is malformed")
+    marked = set(alt_packages)
+    marked.update(r for r, record in records.items()
+                  if isinstance(record, dict) and record.get("alt_versions"))
+    if marked:
+        raise AnchorUnsupported(
+            "%s: a version 1 report with alternate multiconfig builds of %s; its "
+            "document does not name those builds apart, so it is not rebuilt as "
+            "version 2. Rescan from a version 2 report of the build"
+            % (path, ", ".join(sorted(marked))))
+    if given:
+        raise AnchorUnsupported(
+            "%s: a version 1 report of a machine with alternate multiconfig builds "
+            "(%s); version 1 does not name those builds apart, so it is not rebuilt "
+            "as version 2. Rescan from a version 2 report of the build"
+            % (path, ", ".join(given)))
+
+    compiled = None
+    if "compiled_source_recipes" in anchor:
+        compiled = anchor["compiled_source_recipes"]
+        if not isinstance(compiled, list) or not all(
+                isinstance(r, str) and r for r in compiled):
+            raise _anchor_error(path, "compiled_source_recipes is malformed")
+        compiled = set(compiled)
+
+    carried = _anchor_common(anchor, path, ("pkgdata_unreadable", "package_collisions"))
+    carried["shared_package_builds"] = 0
+
+    builds = {}
+    guessed = set()
+    for recipe in set(versions) | {p["recipe"] for p in packages_in.values()}:
+        build = _new_build(recipe, DEFAULT_MC, True)
+        del build["pvs"]
+        build["keys"] = set(versions.get(recipe, ()))
+        # Version 1 does not say which key is PV. The record's version is the
+        # scanner's, which reads PV. A recipe with no CVE at the report's
+        # status has no record; with several keys its version is then a
+        # guess, which the rescan's entries settle (_assemble). Until then
+        # the lowest key, which is not PV where PKGV is shorter (a kernel's
+        # modules carry KERNEL_VERSION).
+        record = records.get(recipe)
+        version = record.get("version") if isinstance(record, dict) else None
+        if not (isinstance(version, str) and version in build["keys"]):
+            version = min(build["keys"]) if build["keys"] else ""
+            if len(build["keys"]) > 1:
+                guessed.add(recipe)
+        build["version"] = version
+        builds[recipe] = build
+    packages = {n: [{"version": p["version"], "build": p["recipe"]}]
+                for n, p in packages_in.items()}
+    if packages_digest(packages) != anchor["packages_digest"]:
+        raise _anchor_error(path, "the upgraded packages do not match packages_digest")
+    trust = None
+    if compiled is not None:
+        trust = _build_trust(compiled & set(builds))
+    return _AnchorParts(builds, packages, carried, trust, {}, True, guessed)
+
+def _anchor_parts(anchor, path, alternates=()):
+    if not isinstance(anchor, dict):
+        raise _anchor_error(path, "not a CVE report object")
+    version = anchor.get("version")
+    if version == "2":
+        return _anchor_v2(anchor, path)
+    if version == "1":
+        return _anchor_v1(anchor, path, alternates)
+    raise _anchor_error(path, "report version %r, expected one of %s"
+                        % (version, ", ".join(repr(v) for v in ANCHOR_VERSIONS)))
+
+def build_report_from_anchor(manifests, anchor, status=None, summary=None,
+                             anchor_path="anchor report", alternates=()):
+    """The report build_report would have written for `manifests`, from a
+    previous report of the same build instead of its pkgdata.
+
+    `anchor` is that report as parsed, version 2 or a version 1 report of one
+    tree, which is upgraded with its packages_digest unchanged. alternates
+    names the machine's alternate multiconfigs or builds (any strings, such as
+    AVOCADO_MULTIKERNEL_MC_RECIPES entries); a version 1 report raises
+    AnchorUnsupported when any is given, or when it carries alternate
+    multiconfig content, and one written before recipe_versions were added is
+    refused. A version 2 report names its builds apart and ignores them.
+    machine, distro_version and, unless given, the status and whether CVE
+    descriptions are kept (version 2 records it; version 1 keeps them) come
+    from it.
+    """
+    parts = _anchor_parts(anchor, anchor_path, alternates)
+    if status is None:
+        status = anchor.get("status")
     if status not in REPORT_STATUSES:
         raise ValueError(
-            "unknown status %r; expected one of %s"
+            "unknown CVE status %r; expected one of %s"
             % (status, ", ".join(REPORT_STATUSES))
         )
+    if summary is None:
+        summary = parts.summary
 
     stats = Stats()
-    packages, recipe_versions, recipe_version_packages, package_versions = (
-        read_pkgdata(pkgdata_dirs, stats)
+    stats.packages = sum(len(v) for v in parts.packages.values())
+    for key, value in parts.carried.items():
+        stats[key] = value
+    packages = {name: {normalize_version(e["version"]): dict(e) for e in entries}
+                for name, entries in parts.packages.items()}
+    report, stats = _assemble(manifests, parts.builds, packages, stats,
+                              anchor.get("machine"), status, summary, parts.trust,
+                              parts.not_covered, parts.guessed)
+    if anchor.get("distro_version"):
+        report["distro_version"] = anchor["distro_version"]
+    return report, stats
+
+def _assemble(manifests, builds, packages, stats, machine, status, summary,
+              trust=None, not_covered=None, guessed=()):
+    not_covered = not_covered or {}
+    records, coverage = read_cve_data(
+        manifests, builds, stats, status=status, summary=summary,
+        compiled_sources=trust,
     )
-    recipes, scanned, no_record = read_cve_data(
-        cve_dir, recipe_versions, stats, status=status, summary=summary,
-        backports=backports, alt_cve_dirs=alt_cve_dirs,
-        overlay_dir=overlay_dir,
-    )
 
-    installed = read_manifests(manifest_paths, stats)
-    declared_boot_chain = set(boot_chain)
-    recipe_packages = {}
-    for name, pkg in packages.items():
-        recipe_packages.setdefault(pkg["recipe"], []).append(name)
+    # A guessed version (_anchor_v1) is PV when the rescan saw the build at
+    # exactly one of its keys, as the scanner reads PV. Otherwise the guess
+    # stands, counted.
+    for bid in guessed:
+        build = builds[bid]
+        scanned = coverage.versions.get(bid, set()) & build["keys"]
+        if len(scanned) == 1:
+            build["version"] = scanned.pop()
+        else:
+            stats.anchor_versions_guessed += 1
 
-    # Per-scope totals are deliberately not counters: every entry carries its
-    # own, so an aggregate cannot drift from what the entries say.
-    for name, entry in recipes.items():
-        # Per version: a multi-kernel machine ships one kernel in the rootfs
-        # and the other in the feed. The fallback covers a version pkgdata
-        # knows no packages under, where both sets are empty anyway.
-        by_version = recipe_version_packages.get(name, {})
-        for record in [entry] + list(entry.get("alt_versions", ())):
-            names = by_version.get(record["version"])
-            if names is None and record is entry:
-                names = recipe_packages.get(name, ())
-            names = names or ()
-            # An installed name both versions package belongs to the version
-            # the first pkgdata directory - the image's - built. Scored on the
-            # bare name, the feed-only kernel reads base-runtime too, which is
-            # the one distinction this record exists to make.
-            own = [n for n in names
-                   if record["version"] in package_versions.get(n, ())]
-            mine = installed.intersection(own)
-            record["scope"] = _scope(name, names, mine, declared_boot_chain)
-            # "recipe" is the same for both kernels' packages, so this is what
-            # lets a consumer join a second-kernel module to the second
-            # kernel's CVEs rather than the shipped one's.
-            for n in own:
-                packages[n]["recipe_version"] = record["version"]
+    # Every packaged build is in exactly one coverage state. A consumer reads
+    # "scanned" with no CVEs as clean, so a build gets it only when its
+    # entries matched CVEs at a status this report knows and listed none at its
+    # status, or listed some. Anything short of that is unscanned: no entry,
+    # only entries at a version this build does not have, only unreadable ones,
+    # or only issues of an unknown status. A build the feed document left out
+    # has no entry of its own, and says why.
+    out = {}
+    for bid in sorted(builds):
+        build = builds[bid]
+        record = {"recipe": build["recipe"], "mc": build["mc"],
+                  "version": build["version"], "packaged": build["packaged"]}
+        if build["packaged"]:
+            record["version_keys"] = sorted(build["keys"])
+        if trust is not None:
+            record["compiled_sources"] = bool(trust(bid))
+        if bid in not_covered:
+            record["coverage"] = COVERAGE_UNSCANNED
+            record["not_covered"] = not_covered[bid]
+        elif bid in records:
+            record["coverage"] = COVERAGE_SCANNED
+            record["cves"] = records[bid]["cves"]
+        elif bid in coverage.assessed:
+            record["coverage"] = COVERAGE_SCANNED
+            record["cves"] = []
+        elif bid in coverage.no_record:
+            record["coverage"] = COVERAGE_NO_RECORD
+        else:
+            record["coverage"] = COVERAGE_UNSCANNED
+        out[bid] = record
 
-    # Not a per-scope total but the on-device partition, and keyed on scope
-    # rather than pkgdata - the README's "packaged" section has why that is
-    # not the same question, and why packaged_* is kept beside it.
-    on_device = [e for e in recipes.values() if e["scope"] != "build-only"]
-    stats.device_recipes = len(on_device)
-    stats.device_cves = sum(len(e["cves"]) for e in on_device)
+    for record in out.values():
+        cves = record.get("cves", [])
+        stats.cves += len(cves)
+        if record["mc"]:
+            stats.alternate_builds += 1
+        if record["packaged"]:
+            stats.packaged_builds += 1
+            stats.packaged_cves += len(cves)
+            if record["coverage"] == COVERAGE_UNSCANNED:
+                stats.unscanned_builds += 1
+            elif record["coverage"] == COVERAGE_NO_RECORD:
+                stats.no_cve_record_builds += 1
+        if "not_covered" in record:
+            stats.not_covered_builds += 1
+        for cve in cves:
+            if "scanner" in cve:
+                stats.unverified_compiled_source_cves += 1
+            if status == STATUS_ALL:
+                # What the report lists, counted off the report, so a CVE
+                # two entries share is counted once: unpatched_cves +
+                # patched_cves + ignored_cves equals cves.
+                stats[_FILTERED_COUNTER[cve["status"]]] += 1
+    stats.builds = len(out)
 
-    # Scope is a field, not a filter, so this denominator does not move: both
-    # lists stay derived from pkgdata, and reading a manifest leaves them
-    # identical.
-    #
-    # Both lists are scoped to recipes that shipped a package, so together with
-    # the recipes scanned and found in the NVD they partition that set: a
-    # consumer can account for every shipped recipe exactly once.
-    shipped = {p["recipe"] for p in packages.values()}
-    unscanned = sorted(shipped - scanned)
-    stats.unscanned_recipes = len(unscanned)
-    no_cve_record = sorted(no_record & shipped)
-    stats.no_cve_record_recipes = len(no_cve_record)
+    package_builds = {
+        name: sorted(by_version.values(), key=lambda e: (e["version"], e["build"]))
+        for name, by_version in sorted(packages.items())
+    }
 
     report = {
         "version": REPORT_VERSION,
@@ -807,97 +1059,69 @@ def build_report(
         .replace(microsecond=0)
         .isoformat()
         .replace("+00:00", "Z"),
-        "packages_digest": packages_digest(packages),
+        "packages_digest": packages_digest(package_builds),
         "status": status,
-        "counts": {
-            "recipes": len(recipes),
-            "cves": stats.cves,
-            "packaged_recipes": stats.packaged_recipes,
-            "packaged_cves": stats.packaged_cves,
-            "device_recipes": stats.device_recipes,
-            "device_cves": stats.device_cves,
-            "packages": len(packages),
-            "cve_files": stats.cve_files,
-            "stale_dropped": stats.stale_dropped,
-            "unscanned_recipes": stats.unscanned_recipes,
-            "no_cve_record_recipes": stats.no_cve_record_recipes,
-            "cve_files_unreadable": stats.cve_files_unreadable,
-            "pkgdata_unreadable": stats.pkgdata_unreadable,
-            "package_collisions": stats.package_collisions,
-            "unpatched_cves": stats.unpatched_cves,
-            "ignored_cves": stats.ignored_cves,
-            "patched_cves": stats.patched_cves,
-            "unknown_status_cves": stats.unknown_status_cves,
-            "manifests_read": stats.manifests_read,
-            "alt_recipes": stats.alt_recipes,
-            "alt_cves": stats.alt_cves,
-        },
-        "recipes": recipes,
-        "packages": packages,
-        "unscanned_recipes": unscanned,
-        "no_cve_record_recipes": no_cve_record,
-        # What read_cve_data matched entries against. A rescan without the
-        # build tree needs it: packages carry PKGV-PKGR, which no entry does.
-        "recipe_versions": {
-            name: sorted(versions)
-            for name, versions in sorted(recipe_versions.items())
-            if versions
-        },
+        # Whether CVE descriptions were kept, for a rebuild to keep the same.
+        "summary": bool(summary),
+        "counts": {key: stats[key] for key in (
+            "builds",
+            "alternate_builds",
+            "packaged_builds",
+            "cves",
+            "packaged_cves",
+            "packages",
+            "shared_package_builds",
+            "package_collisions",
+            "unscanned_builds",
+            "no_cve_record_builds",
+            "not_covered_builds",
+            "cve_files",
+            "stale_dropped",
+            "cve_files_unreadable",
+            "entries_unreadable",
+            "pkgdata_unreadable",
+            "unpatched_cves",
+            "ignored_cves",
+            "patched_cves",
+            "unknown_status_cves",
+            "unverified_compiled_source_cves",
+        )},
+        "builds": out,
+        "packages": package_builds,
     }
     if machine:
         report["machine"] = machine
 
     return report, stats
 
-def status_paths(out_path, statuses):
-    """Map each requested status to the file its document is written to.
-
-    The first status keeps out_path. That name is the frozen contract - what
-    avocado-cli and Peridio fetch - so asking for a second status adds a
-    document beside it rather than renaming the one they read. Every further
-    status is suffixed with its own name.
-
-    One document per status rather than one carrying all of them: the envelope
-    ENG-2347 froze has a single top-level "status", so this stays an additive
-    change to a v1 report instead of a v2. That same field is what says which
-    status the unsuffixed document holds.
-    """
-    stem, ext = os.path.splitext(out_path)
-    return {
-        s: out_path if i == 0 else "%s-%s%s" % (stem, s.lower(), ext)
-        for i, s in enumerate(statuses)
-    }
-
-def obsolete_paths(out_path, out_paths):
-    """The documents a previous run may have written that this one will not.
-
-    Changing which statuses are asked for changes which suffixed documents
-    exist, and nothing prunes DEPLOY_DIR. A
-    document left from the other naming reads as a current one: same
-    directory, same machine, plausible contents, and only its "generated"
-    to give it away. So it is removed rather than left to be found.
-    """
-    written = set(out_paths.values())
-    stem, ext = os.path.splitext(out_path)
-    candidates = {out_path} | {
-        "%s-%s%s" % (stem, status.lower(), ext) for status in REPORT_STATUSES
-    }
-    return sorted(candidates - written)
-
-def write_report(report, out_path, indent=2):
-    """Write one JSON document atomically. indent=None emits it compact."""
+def write_report(report, out_path):
     out_dir = os.path.dirname(out_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
-    tmp_path = out_path + ".tmp"
+    # A fresh file, never one already there: a name that exists may be a link
+    # to an input. Ends in .tmp so a glob for the report never matches it.
+    # Mode 0666 under O_EXCL leaves the umask to the kernel, as open() does.
+    prefix = os.path.join(out_dir, os.path.basename(out_path) + ".")
+    for _ in range(100):
+        tmp_path = "%s%s.tmp" % (prefix, os.urandom(6).hex())
+        try:
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError("no free temporary name for %s" % out_path)
     try:
-        with open(tmp_path, "w") as f:
-            json.dump(report, f, indent=indent, sort_keys=True)
+        with os.fdopen(fd, "w") as f:
+            fd = None
+            json.dump(report, f, indent=2, sort_keys=True)
             f.write("\n")
         os.replace(tmp_path, out_path)
     except BaseException:
-        if os.path.exists(tmp_path):
+        if fd is not None:
+            os.close(fd)
+        if os.path.lexists(tmp_path):
             os.unlink(tmp_path)
         raise
 
@@ -906,47 +1130,30 @@ def write_report(report, out_path, indent=2):
 def default_paths(tmpdir, machine=None):
     """Locate both sources under a build's TMPDIR.
 
-    cve-check writes <PN>_cve.json flat into CVE_CHECK_DIR, which upstream
-    defaults to ${DEPLOY_DIR}/cve; this layer scopes it per MACHINE, so both
-    shapes have to be accepted or the scoped one silently scans nothing. A
-    build that redirects DEPLOY_DIR away from ${TMPDIR}/deploy needs
-    --cve-dir.
+    sbom-cve-check deploys its manifests to ${DEPLOY_DIR_IMAGE}, which is
+    ${DEPLOY_DIR}/images/${MACHINE} and so already machine-scoped. A build that
+    redirects DEPLOY_DIR away from ${TMPDIR}/deploy needs --manifest.
     """
-    deploy_cve = os.path.join(tmpdir, "deploy", "cve")
-    flat = glob.glob(os.path.join(deploy_cve, "*_cve.json"))
-    scoped = sorted(
-        d
-        for d in glob.glob(os.path.join(deploy_cve, "*"))
-        if os.path.isdir(d)
-        and os.path.basename(d) != OVERLAY_DIRNAME
-        and glob.glob(os.path.join(d, "*_cve.json"))
-    )
+    deploy_images = os.path.join(tmpdir, "deploy", "images")
     if machine:
-        scoped_for_machine = os.path.join(deploy_cve, machine)
-        if scoped_for_machine in scoped or not flat:
-            cve_dir = scoped_for_machine
-        else:
-            cve_dir = deploy_cve
-    elif flat and scoped:
-        raise ValueError(
-            "%s holds both the flat cve-check layout and machine-scoped "
-            "subdirectories (%s); pass --machine, or --cve-dir to "
-            "read the flat one deliberately"
-            % (deploy_cve, ", ".join(os.path.basename(d) for d in scoped))
-        )
-    elif flat:
-        cve_dir = deploy_cve
+        manifests = find_manifests(os.path.join(deploy_images, machine))
     else:
+        scoped = sorted(
+            d
+            for d in glob.glob(os.path.join(deploy_images, "*"))
+            if os.path.isdir(d) and find_manifests(d)
+        )
         if len(scoped) > 1:
             raise ValueError(
-                "%s holds cve-check results for %d machines (%s); pass --machine"
+                "%s holds sbom-cve-check manifests for %d machines (%s); pass "
+                "--machine"
                 % (
-                    deploy_cve,
+                    deploy_images,
                     len(scoped),
                     ", ".join(os.path.basename(d) for d in scoped),
                 )
             )
-        cve_dir = scoped[0] if scoped else deploy_cve
+        manifests = find_manifests(scoped[0]) if scoped else []
 
     pkgdata_dirs = sorted(
         d for d in glob.glob(os.path.join(tmpdir, "pkgdata", "*")) if os.path.isdir(d)
@@ -988,7 +1195,7 @@ def default_paths(tmpdir, machine=None):
         )
     elif len(machine_dirs) > 1:
         # Reading every machine unions their versions, and read_cve_data keeps
-        # any cve-check entry matching the union - so another machine's file
+        # any manifest entry matching the union - so another machine's entry
         # passes as this one's rather than being dropped as stale, and no
         # counter records the substitution.
         raise ValueError(
@@ -1000,53 +1207,17 @@ def default_paths(tmpdir, machine=None):
             )
         )
     pkgdata_dirs.sort(key=lambda d: "-linux" in os.path.basename(d))
-    return cve_dir, pkgdata_dirs
+    return manifests, pkgdata_dirs
 
-def default_manifests(tmpdir, machine=None):
-    """Manifests of the images that ship, under a build's TMPDIR.
-
-    Only the two, so a machine's flashing images and the SDK container stay
-    out - both would scope base-runtime. The machine suffix is globbed: the
-    images carry MACHINE_SHORT_NAME while the directory holding them is
-    MACHINE, and only the datastore knows the difference.
-
-    Kept out of default_paths so its return shape stays frozen: an empty result
-    is a normal outcome here, not the failure every branch of default_paths
-    raises for.
-    """
-    root = os.path.join(tmpdir, "deploy", "images")
-    return sorted(
-        path
-        for images in glob.glob(os.path.join(root, machine or "*"))
-        for image in ("avocado-image-rootfs", "avocado-image-initramfs")
-        for path in glob.glob(os.path.join(images, "%s-*.manifest" % image))
-    )
-
-AltMulticonfigTree = collections.namedtuple(
-    "AltMulticonfigTree", ("mc", "pkgdata_dir"))
-
-def alt_multiconfig_trees(topdir, machine, mc_recipes):
-    """Each alternate multiconfig's pkgdata directory.
-
-    mc_recipes is AVOCADO_MULTIKERNEL_MC_RECIPES, "<mc>:<recipe>" words; one
-    tree per distinct mc, in declared order. tmp-<mc> under TOPDIR is the
-    layout avocado-multikernel.bbclass already assumes.
-
-    The CVE report and the RPM manifest both read pkgdata from here, and a
-    manifest naming a package the report's "packages" map lacks is rejected
-    downstream, so neither task may derive these paths on its own. Existence is
-    left to the caller: each task refuses a missing directory with a message
-    naming what it was about to write.
-    """
-    mcs = dict.fromkeys(
-        word.partition(":")[0] for word in (mc_recipes or "").split() if ":" in word)
-    return [
-        AltMulticonfigTree(
-            mc=mc,
-            pkgdata_dir=os.path.join(topdir, "tmp-%s" % mc, "pkgdata", machine),
-        )
-        for mc in mcs
-    ]
+def _mc_pairs(values, what, parser):
+    """[(mc, rest)] of MC:VALUE arguments."""
+    pairs = []
+    for value in values:
+        mc, sep, rest = value.partition(":")
+        if not sep or not mc or not rest:
+            parser.error("%s %r is not <multiconfig>:<value>" % (what, value))
+        pairs.append((mc, rest))
+    return pairs
 
 def main():
     import argparse
@@ -1055,240 +1226,334 @@ def main():
     # Spelled out rather than read from __doc__: the module opens with the SPDX
     # comment, and python -OO strips docstrings anyway.
     parser = argparse.ArgumentParser(
-        description="Correlate runtime packages with cve-check results"
+        description="Correlate runtime packages with sbom-cve-check results"
     )
     parser.add_argument("--tmpdir", help="build TMPDIR, e.g. build/tmp")
-    parser.add_argument("--cve-dir", help="override ${DEPLOY_DIR}/cve")
-    parser.add_argument(
-        "--pkgdata-dir", action="append", default=[], help="override, repeatable"
-    )
-    parser.add_argument(
-        "--overlay-dir",
-        help="directory of <recipe>_cve.json that replace the same-named file "
-        "in --cve-dir, e.g. the kernel results improved against the kernel "
-        "CNA's data; defaults to <cve-dir>/kernel-improved",
-    )
-    parser.add_argument(
-        "--machine",
-        help="MACHINE recorded in the report, and the ${DEPLOY_DIR}/cve "
-        "subdirectory to read when CVE_CHECK_DIR is machine-scoped",
-    )
-    parser.add_argument(
-        "--alt-cve-dir",
-        action="append",
-        default=[],
-        help="a second multiconfig's cve-check results for the same MACHINE, "
-        "as avocado-multikernel.bbclass merges them into "
-        "${CVE_CHECK_DIR}/<mc>; repeatable. A recipe held here at a second "
-        "version becomes an alt_versions record. Not discovered by walking "
-        "--cve-dir, which on the unscoped upstream ${DEPLOY_DIR}/cve has one "
-        "subdirectory per machine. Pass the matching --pkgdata-dir too, or "
-        "every entry is dropped as a stale version. Each alt dir reads its own "
-        "kernel-improved/ overlay; --overlay-dir applies to --cve-dir only",
-    )
-    parser.add_argument(
-        "--status",
-        default=list(DEFAULT_STATUSES),
-        nargs="+",
-        choices=REPORT_STATUSES,
-        metavar="STATUS",
-        help="status(es) to report on: %s. More than one writes one "
-             "document per status, each suffixed onto --output. All lists "
-             "every status, each CVE carrying its own, and then "
-             "counts.unpatched_cves, patched_cves and ignored_cves count "
-             "what is listed instead of what was left out."
-             % ", ".join(REPORT_STATUSES),
-    )
-    parser.add_argument(
-        "--backports-dir",
-        help="directory of <recipe>_backports.json naming the CVEs each "
-        "recipe's own patches fix, from avocado-cve-backports.bbclass; "
-        "defaults to --cve-dir, which is where the class writes them",
-    )
-    parser.add_argument(
-        "--no-summary", action="store_true", help="drop CVE description text"
-    )
     parser.add_argument(
         "--manifest",
         action="append",
         default=[],
-        help="image manifest naming the base runtime, repeatable; overrides "
-        "the avocado-image-rootfs-*.manifest and avocado-image-initramfs-*"
-        ".manifest defaults under ${DEPLOY_DIR}/images/${MACHINE}",
+        help="sbom-cve-check manifest, or a directory holding %s files; "
+        "repeatable. Overrides ${DEPLOY_DIR_IMAGE}" % MANIFEST_SUFFIX,
     )
     parser.add_argument(
-        "--boot-chain",
-        default="",
-        help="space-separated recipes that run on the device but are "
-        "installed by no package manager, e.g. 'u-boot trusted-firmware-a'",
+        "--pkgdata-dir", action="append", default=[], help="override, repeatable"
+    )
+    parser.add_argument(
+        "--alt-pkgdata-dir", action="append", default=[], metavar="MC:DIR",
+        help="an alternate multiconfig's pkgdata, read after the others; its "
+        "builds are <mc>:<recipe>. Repeatable")
+    parser.add_argument(
+        "--alt-recipe", action="append", default=[], metavar="MC:RECIPE",
+        help="read this recipe from that multiconfig's --alt-pkgdata-dir; give "
+        "one per AVOCADO_MULTIKERNEL_MC_RECIPES entry, in that variable's "
+        "order. Repeatable; default every recipe. With --from-report, says the "
+        "machine builds alternates, so a version 1 report is refused")
+    parser.add_argument(
+        "--alt-merged-rpms", action="append", default=[], metavar="MC:FILE",
+        help="the list of RPMs do_multikernel_merge published from that "
+        "multiconfig, ${DEPLOY_DIR}/avocado-multikernel/<mc>-rpms.txt: a recipe "
+        "with an RPM on it that no --alt-recipe names is read too, and is "
+        "unscanned, not covered. scarthgap's build reads this list (needs "
+        "--merge-by-multiconfig); wrynose's merge publishes only the named "
+        "recipes. Repeatable")
+    parser.add_argument(
+        "--merge-by-multiconfig", action="store_true",
+        help="rank alternate builds as a merge that publishes a multiconfig's "
+        "whole tree at its first --alt-recipe entry (scarthgap), instead of "
+        "pair by pair in --alt-recipe order (wrynose); this decides which "
+        "build owns an RPM two trees built identically")
+    parser.add_argument(
+        "--coverage", metavar="FILE",
+        help="the feed document's coverage record; the alternate builds it "
+        "lists as not covered are unscanned, with its reason")
+    parser.add_argument(
+        "--compiled-source-recipe", action="append", default=None,
+        help="a recipe in package data built with SPDX_INCLUDE_COMPILED_SOURCES, "
+        "whose builds' not-applicable-config results from the compiled-source "
+        "filter stand. Repeatable. Without it only kernels' do, and the report "
+        "does not carry the flag")
+    parser.add_argument(
+        "--machine",
+        help="MACHINE recorded in the report, and the ${DEPLOY_DIR}/images "
+        "subdirectory the manifest is read from",
+    )
+    parser.add_argument(
+        "--from-report",
+        metavar="REPORT",
+        help="a previous report of the same build, read instead of pkgdata: "
+        "rebuild the report for a later scan of that build's SBOM. Needs "
+        "--manifest; its machine, distro_version, status and summary carry over",
+    )
+    parser.add_argument(
+        "--status",
+        choices=REPORT_STATUSES,
+        help="CVE status to list, default Unpatched (with --from-report, that "
+        "report's). All lists every status, each CVE carrying "
+        "its own, and then counts.unpatched_cves, patched_cves and ignored_cves "
+        "count what is listed instead of what was left out",
+    )
+    parser.add_argument(
+        "--no-summary", action="store_true", help="drop CVE description text"
     )
     parser.add_argument("-o", "--output", required=True)
     args = parser.parse_args()
 
-    cve_dir, pkgdata_dirs = (None, [])
+    if args.from_report:
+        return _main_from_report(parser, args)
+    if args.status is None:
+        args.status = "Unpatched"
+
+    manifests, pkgdata_dirs = ([], [])
     if args.tmpdir:
         try:
-            cve_dir, pkgdata_dirs = default_paths(args.tmpdir, args.machine)
+            manifests, pkgdata_dirs = default_paths(args.tmpdir, args.machine)
         except ValueError as e:
             parser.error(str(e))
-    cve_dir = args.cve_dir or cve_dir
+    if args.manifest:
+        # A --manifest that names nothing readable has to fail here rather than
+        # silently fall back to what --tmpdir found, which would report on a
+        # different build than the one asked for.
+        manifests = []
+        for path in args.manifest:
+            found = find_manifests(path)
+            if not found:
+                parser.error("no sbom-cve-check manifest at %s" % path)
+            manifests.extend(found)
     pkgdata_dirs = args.pkgdata_dir or pkgdata_dirs
-    manifests = args.manifest or (
-        default_manifests(args.tmpdir, args.machine) if args.tmpdir else []
+    alt_dirs = _mc_pairs(args.alt_pkgdata_dir, "--alt-pkgdata-dir", parser)
+    alt_recipes = {}
+    pairs = _mc_pairs(args.alt_recipe, "--alt-recipe", parser)
+    for mc, recipe in pairs:
+        alt_recipes.setdefault(mc, set()).add(recipe)
+    merge_order = alt_merge_order(pairs, args.merge_by_multiconfig)
+    unknown = sorted(set(alt_recipes) - {mc for mc, _path in alt_dirs})
+    if unknown:
+        parser.error("--alt-recipe names multiconfig(s) with no --alt-pkgdata-dir: %s"
+                     % ", ".join(unknown))
+    merged = dict(_mc_pairs(args.alt_merged_rpms, "--alt-merged-rpms", parser))
+    unnamed = sorted(set(merged) - set(alt_recipes))
+    if unnamed:
+        parser.error("--alt-merged-rpms names multiconfig(s) with no --alt-recipe: %s"
+                     % ", ".join(unnamed))
+    if merged and not args.merge_by_multiconfig:
+        # Only scarthgap's merge writes the list, and it publishes a
+        # multiconfig's whole tree at once: ranking pair by pair would give
+        # an RPM to another build than the build's own report does.
+        parser.error("--alt-merged-rpms needs --merge-by-multiconfig")
+    alt_trees = [(mc, path, alt_recipes.get(mc)) for mc, path in alt_dirs]
+    for mc, path, recipes in alt_trees:
+        problem = alt_tree_problem(path, recipes)
+        if problem:
+            parser.error("--alt-pkgdata-dir %s: %s" % (mc, problem))
+    not_covered = None
+    if args.coverage:
+        try:
+            with open(args.coverage) as f:
+                not_covered = not_covered_builds(json.load(f))
+        except (OSError, ValueError) as e:
+            parser.error("--coverage %s: %s" % (args.coverage, e))
+    # As avocado_cve_alt_trees and do_cve_report do on scarthgap: the recipes
+    # the merge published unnamed join the tree, and the coverage record's
+    # reason, if it gives one, stands over NOT_NAMED_REASON.
+    unnamed_pairs = []
+    for n, (mc, path, recipes) in enumerate(alt_trees):
+        if mc not in merged:
+            continue
+        from avocado_sbom import rpms
+        try:
+            published = rpms.read_merged_rpms(merged[mc])
+        except OSError as e:
+            parser.error("--alt-merged-rpms %s: %s" % (mc, e))
+        everything = merged_recipes(path, recipes, published)
+        for recipe in sorted(everything - recipes):
+            unnamed_pairs.append((mc, recipe))
+            not_covered = not_covered or {}
+            not_covered.setdefault(build_id(mc, recipe), NOT_NAMED_REASON)
+        alt_trees[n] = (mc, path, everything)
+    if unnamed_pairs:
+        merge_order = alt_merge_order(pairs + unnamed_pairs, args.merge_by_multiconfig)
+
+    if args.tmpdir and not manifests:
+        # Distinct from the argument error below: the paths were worked out,
+        # there is simply no scan to read. Saying "need --tmpdir" to someone who
+        # passed --tmpdir sends them after the wrong problem.
+        parser.error(
+            "no %s under %s; nothing was scanned. Was the build run with the "
+            "sbom-cve-check configuration, and has 'bitbake -c "
+            "sbom_cve_check_recipe meta-world-recipe-sbom' run? Point "
+            "--manifest at the export if DEPLOY_DIR is not under TMPDIR."
+            % (WORLD_MANIFEST, os.path.join(args.tmpdir, "deploy", "images"))
+        )
+
+    if not manifests or not pkgdata_dirs:
+        parser.error("need --tmpdir, or both --manifest and --pkgdata-dir")
+
+    if os.path.isdir(args.output):
+        parser.error("--output %s is a directory" % args.output)
+    _refuse_output_over_inputs(parser, args.output,
+                               manifests + ([args.coverage] if args.coverage else [])
+                               + list(merged.values()))
+    _refuse_output_in_dirs(parser, args.output, pkgdata_dirs + [d for _mc, d in alt_dirs])
+
+    if os.path.exists(args.output):
+        os.unlink(args.output)
+
+    report, stats = build_report(
+        manifests,
+        pkgdata_dirs,
+        machine=args.machine,
+        status=args.status,
+        summary=not args.no_summary,
+        alt_trees=alt_trees,
+        compiled_sources=args.compiled_source_recipe,
+        not_covered=not_covered,
+        merge_order=merge_order,
     )
 
-    if not cve_dir or not pkgdata_dirs:
-        parser.error("need --tmpdir, or both --cve-dir and --pkgdata-dir")
+    # Files found is not files read. A truncated manifest gets this far and
+    # produces the zero-CVE document the checks above exist to prevent, with
+    # only a counter line to tell them apart.
+    if stats.cve_files_unreadable >= stats.cve_files:
+        print(
+            "all %d manifest(s) failed to parse (%s); nothing was scanned. An "
+            "interrupted build leaves truncated files behind - rerun the scan, "
+            "or delete the unreadable ones."
+            % (stats.cve_files, ", ".join(manifests)),
+            file=sys.stderr,
+        )
+        return 1
+
+    if not stats.packages:
+        print(
+            "no runtime packages found in %s; nothing could be correlated. "
+            "pkgdata is written by the packaging tasks, so a scan-only run "
+            "never populates it - run 'bitbake world' first."
+            % ", ".join(pkgdata_dirs),
+            file=sys.stderr,
+        )
+        return 1
+
+    return _write_and_summarize(report, stats, args.output, args.status)
+
+def _refuse_output_over_inputs(parser, output, inputs):
+    # The output is removed before anything can fail, so it may not be one of
+    # the inputs. write_report() writes a fresh file beside it, never one that
+    # exists.
+    if os.path.exists(output) and any(
+            os.path.exists(p) and os.path.samefile(output, p) for p in inputs):
+        parser.error("--output %s is one of the inputs" % output)
+
+def _refuse_output_in_dirs(parser, output, dirs):
+    # read_trees() reads every runtime-reverse file under these: the output
+    # must not land among them, existing or not. write_report()'s temporary
+    # file is a fresh one beside it, so it lands there only if the output does.
+    real = os.path.realpath(output)
+    for d in dirs:
+        root = os.path.realpath(d)
+        if real == root or real.startswith(root + os.sep):
+            parser.error("--output %s is inside the package data %s" % (output, d))
+        # An entry can link out of the tree, and read_trees() follows it.
+        reverse = os.path.join(d, "runtime-reverse")
+        if os.path.isdir(reverse):
+            for entry in os.scandir(reverse):
+                if entry.is_symlink() and os.path.realpath(entry.path) == real:
+                    parser.error("--output %s is package data %s reads"
+                                 % (output, entry.path))
+
+def _main_from_report(parser, args):
+    import sys
+
+    if (args.tmpdir or args.pkgdata_dir or args.alt_pkgdata_dir or args.alt_merged_rpms
+            or args.coverage or args.machine or args.compiled_source_recipe is not None):
+        parser.error("--from-report replaces --tmpdir, --pkgdata-dir, "
+                     "--alt-pkgdata-dir, --alt-merged-rpms, --coverage, "
+                     "--compiled-source-recipe and --machine")
+    # Not read: a previous report stands in for every tree. They say the
+    # machine builds alternates, which a version 1 report cannot show.
+    alternates = ["%s:%s" % pair
+                  for pair in _mc_pairs(args.alt_recipe, "--alt-recipe", parser)]
+    if not args.manifest:
+        parser.error("--from-report needs --manifest")
+    manifests = []
+    for path in args.manifest:
+        found = find_manifests(path)
+        if not found:
+            parser.error("no sbom-cve-check manifest at %s" % path)
+        manifests.extend(found)
+    if os.path.isdir(args.output):
+        parser.error("--output %s is a directory" % args.output)
+    _refuse_output_over_inputs(parser, args.output, [args.from_report] + manifests)
+
+    if os.path.exists(args.output):
+        os.unlink(args.output)
 
     try:
-        statuses = parse_statuses(" ".join(args.status))
+        with open(args.from_report) as f:
+            anchor = json.load(f)
+    except (OSError, ValueError) as e:
+        print("cannot read %s: %s" % (args.from_report, e), file=sys.stderr)
+        return 1
+
+    try:
+        report, stats = build_report_from_anchor(
+            manifests, anchor, status=args.status,
+            summary=False if args.no_summary else None, anchor_path=args.from_report,
+            alternates=alternates)
     except ValueError as e:
-        parser.error(str(e))
-    out_paths = status_paths(args.output, statuses)
+        print(str(e), file=sys.stderr)
+        return 1
 
-    backports_dir = args.backports_dir or cve_dir
-    # Missing globs to nothing, the same as not inheriting the class.
-    backports, backports_unreadable = read_backports(backports_dir)
-
-    # No isdir check: a missing directory globs to nothing in read_cve_data,
-    # which is the same as not passing one.
-    overlay_dir = args.overlay_dir or os.path.join(cve_dir, OVERLAY_DIRNAME)
-
-    # Every path removed before any is written: a run that fails partway leaves
-    # no stale document from a previous run beside a fresh one, which is the
-    # pair a consumer would read as one build. Documents this run will not
-    # write go too - see obsolete_paths().
-    doomed = list(out_paths.values()) + obsolete_paths(args.output, out_paths)
-    pruned = False
-
-    # Over every path, not just the ones written: unlinking a directory raises.
-    for path in doomed:
-        if os.path.isdir(path):
-            parser.error("%s is a directory" % path)
-
-    # One pass per status. pkgdata and the manifests are re-read each time,
-    # which is a few seconds against a task whose cost is the world build
-    # before it; sharing them would mean threading a prepared state through
-    # build_report for no gain a build would notice.
-    for status in statuses:
-        report, stats = build_report(
-            cve_dir,
-            pkgdata_dirs,
-            machine=args.machine,
-            status=status,
-            summary=not args.no_summary,
-            manifest_paths=manifests,
-            boot_chain=args.boot_chain.split(),
-            overlay_dir=overlay_dir,
-            backports=backports,
-            alt_cve_dirs=args.alt_cve_dir,
-        )
-
-        if not stats.cve_files:
-            print(
-                "no *_cve.json in %s; nothing was scanned. Was the build run "
-                'with INHERIT += "cve-check"? Point --cve-dir at CVE_CHECK_DIR '
-                "if it was set to something other than ${DEPLOY_DIR}/cve."
-                % cve_dir,
-                file=sys.stderr,
-            )
-            return 1
-
-        # Files found is not files read. A directory of truncated cve-check
-        # results passes the check above and produces the same zero-CVE
-        # document it exists to prevent, with only a counter line to tell them
-        # apart.
-        if stats.cve_files_unreadable >= stats.cve_files:
-            print(
-                "all %d *_cve.json in %s failed to parse; nothing was scanned. "
-                "An interrupted build leaves truncated files behind - rerun "
-                "the world build, or delete the unreadable ones."
-                % (stats.cve_files, cve_dir),
-                file=sys.stderr,
-            )
-            return 1
-
-        if not stats.packages:
-            print(
-                "no runtime packages found in %s; nothing could be correlated. "
-                "pkgdata is written by the packaging tasks, so a cve_check-only "
-                "run ('bitbake -c cve_check world') never populates it."
-                % ", ".join(pkgdata_dirs),
-                file=sys.stderr,
-            )
-            return 1
-
-        if not pruned:
-            # After the checks above, not before: a run that bails on one must
-            # not leave the tree emptier than it found it.
-            for path in doomed:
-                if os.path.exists(path):
-                    os.unlink(path)
-            pruned = True
-
-        write_report(report, out_paths[status])
-
-        counts = report["counts"]
-
+    if stats.cve_files_unreadable >= stats.cve_files:
         print(
-            "%s: %d recipes, %d %s CVEs on the device "
-            "(%d recipes, %d CVEs scanned; %d, %d packaged; %d packages)"
-            % (
-                out_paths[status],
-                counts["device_recipes"],
-                counts["device_cves"],
-                status.lower(),
-                counts["recipes"],
-                counts["cves"],
-                counts["packaged_recipes"],
-                counts["packaged_cves"],
-                counts["packages"],
-            ),
+            "all %d manifest(s) failed to parse (%s); nothing was scanned."
+            % (stats.cve_files, ", ".join(manifests)),
             file=sys.stderr,
         )
-        # In the loop, unlike the counters below: what a document filtered out
-        # is the complement of what it kept, so these three move with status.
-        filtered = filtered_counts(counts, status)
-        if filtered:
-            print("  filtered out: %s" % filtered, file=sys.stderr)
-        # In the loop for the same reason: a recipe whose every record
-        # cve-check ignored or found patched carries CVEs in the Patched
-        # document and none in the Unpatched one, so which recipes land here
-        # moves with the status. read_cve_data() has the reasoning.
-        if stats.no_cve_record_recipes:
-            print("  no_cve_record_recipes: %d" % stats.no_cve_record_recipes,
-                  file=sys.stderr)
+        return 1
 
-    # Once, after the loop: every counter below describes the build rather than
-    # the status asked for, so it is identical on every pass and the last one
-    # speaks for all of them. Repeating them per status would only double the
-    # noise.
-    if not stats.manifests_read:
-        print(
-            "  no image manifest read: every packaged recipe scopes 'feed'. "
-            "Pass --manifest, or run after the image tasks have written "
-            "${DEPLOY_DIR}/images/%s/*.manifest." % (args.machine or "<machine>"),
-            file=sys.stderr,
-        )
+    return _write_and_summarize(report, stats, args.output, report["status"])
 
+def _write_and_summarize(report, stats, output, status):
+    import sys
+
+    write_report(report, output)
+
+    counts = report["counts"]
+
+    print(
+        "%s: %d packages, %d builds, %d %s CVEs (%d builds, %d CVEs packaged)"
+        % (
+            output,
+            counts["packages"],
+            counts["builds"],
+            counts["cves"],
+            status.lower(),
+            counts["packaged_builds"],
+            counts["packaged_cves"],
+        ),
+        file=sys.stderr,
+    )
     for key in (
-        "manifests_read",
-        "unscanned_recipes",
+        "alternate_builds",
+        "unscanned_builds",
+        "no_cve_record_builds",
+        "not_covered_builds",
+        "shared_package_builds",
         "stale_dropped",
         "package_collisions",
         "cve_files_unreadable",
+        "entries_unreadable",
         "pkgdata_unreadable",
+        "unpatched_cves",
+        "ignored_cves",
+        "patched_cves",
+        "unknown_status_cves",
+        "unverified_compiled_source_cves",
+        "anchor_versions_guessed",
     ):
         if stats.get(key):
             print("  %s: %d" % (key, stats[key]), file=sys.stderr)
-
-    if backports_unreadable:
-        print(
-            "  %d backport marker(s) in %s would not parse; the CVEs they name "
-            "report 'cve-check' evidence rather than 'patch-file'"
-            % (backports_unreadable, backports_dir),
-            file=sys.stderr,
-        )
 
     return 0
 

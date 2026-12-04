@@ -44,19 +44,21 @@ def header(tags):
             data += value.encode() + b"\0"
     return MAGIC + struct.pack(">II", len(tags), len(data)) + index + data
 
-def main_header(name, version, release, arch, epoch=None):
+def main_header(name, version, release, arch, epoch=None, buildtime=None):
     tags = [(1000, STRING, name), (1001, STRING, version), (1002, STRING, release)]
     if epoch is not None:
         tags.append((1003, INT32, epoch))
+    if buildtime is not None:
+        tags.append((1006, INT32, buildtime))
     tags.append((1022, STRING, arch))
     return header(tags)
 
 def rpm_bytes(name="foo", version="1.0", release="r0.1", arch="cortexa76",
-              epoch=None, sig_digest="auto", payload=b"payload"):
+              epoch=None, sig_digest="auto", payload=b"payload", buildtime=None):
     """A whole RPM. sig_digest "auto" signs the main header correctly, None
     leaves the signature header without a SHA256HEADER, anything else is
     written as given."""
-    main = main_header(name, version, release, arch, epoch)
+    main = main_header(name, version, release, arch, epoch, buildtime)
     sig_tags = [(1000, INT32, len(main) + len(payload))]
     if sig_digest == "auto":
         sig_tags.append((273, STRING, hashlib.sha256(main).hexdigest()))
@@ -482,6 +484,25 @@ class PublishedTests(Tree):
     def test_a_missing_list_raises(self):
         with self.assertRaises(OSError):
             rpms.read_merged_rpms(rpms.merged_rpms_path(self.tmp, "jetson-l4t"))
+
+    def test_the_recipes_a_merge_published_are_those_of_its_current_files(self):
+        packages = {
+            "kernel-module-a-6.6.78": {"recipe": "mod-a", "version": "1.0-r0"},
+            "kernel-module-b-6.6.78": {"recipe": "mod-b", "version": "2.0-r1"},
+            "devsrc": {"recipe": "devsrc", "version": "6.6.78-git-r0"},
+            "tool": {"recipe": "tool", "version": "1.0-r0"},
+            "versionless": {"recipe": "empty", "version": ""},
+        }
+        published = {
+            "cortexa76/kernel-module-a-6.6.78-1.0-r0.cortexa76.rpm",
+            # An older release of mod-b, still in the tree.
+            "cortexa76/kernel-module-b-6.6.78-2.0-r0.cortexa76.rpm",
+            # rpm's spelling of a "-" in the version.
+            "cortexa76/devsrc-6.6.78+git-r0.cortexa76.rpm",
+            "cortexa76/tool-1.0-r0.noarch.rpm",
+            "not-an-rpm-path",
+        }
+        self.assertEqual(rpms.published_recipes(packages, published), {"mod-a", "devsrc"})
 
 class PackageSizesTests(Tree):
     def write_pkgdata(self, name, size_line):
