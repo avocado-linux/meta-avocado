@@ -15,6 +15,7 @@ do_install() {
     install -Dm 0755 ${S}/avocado-bls ${D}${bindir}/avocado-bls
 }
 
-# grep -a over the entry files and readlink; both are in the base image, but
-# name them so a slimmer image does not silently lose the update path.
-RDEPENDS:${PN} += "grep coreutils util-linux-mount"
+# grep -a over the entry files and readlink; esp_mount uses awk, which the
+# initramfs only carries when cryptsetup-var pulls in gawk. Name them so a
+# slimmer image does not silently lose the update path.
+RDEPENDS:${PN} += "grep coreutils util-linux-mount gawk"
