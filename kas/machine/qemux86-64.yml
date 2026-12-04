@@ -33,4 +33,12 @@ local_conf_header:
     # multiconfig build also targeting a barebox machine).
     BBMASK += "recipes-bsp/barebox/"
 
+    # A/B OS updates: the stone manifest's activate, commit and rollback are
+    # avocadoctl efibootmgr slot actions. Activate and commit run efibootmgr
+    # from the rootfs; a commit or rollback in the initrd (avocado-extension-
+    # initrd.service) runs it from the initramfs. Without the tool every OS
+    # update fails to activate.
+    ROOTFS_IMAGE_EXTRA_INSTALL:append = " efibootmgr"
+    INITRAMFS_IMAGE_EXTRA_INSTALL:append = " efibootmgr"
+
 machine: avocado-qemux86-64
