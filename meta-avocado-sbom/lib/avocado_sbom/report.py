@@ -194,7 +194,8 @@ def _add_package_build(packages, name, version, bid, builds, rank, stats):
     already in the feed. The RPM manifest lists that file once, so the package
     build is its builder's, rank giving the merge order, even when the feed
     document left that build out. The same name and version from another
-    recipe is a collision, and the first one stays.
+    recipe is a collision: the feed holds the same path, so it too goes to the
+    default's build, else to the one the merge published first.
     """
     by_version = packages.setdefault(name, {})
     key = normalize_version(version)
@@ -204,8 +205,8 @@ def _add_package_build(packages, name, version, bid, builds, rank, stats):
         return
     if builds[held["build"]]["recipe"] != builds[bid]["recipe"]:
         stats.package_collisions += 1
-        return
-    stats.shared_package_builds += 1
+    else:
+        stats.shared_package_builds += 1
     if builds[held["build"]]["mc"] and rank(bid) < rank(held["build"]):
         by_version[key] = {"version": version, "build": bid}
 
@@ -380,9 +381,14 @@ class Coverage:
 # What sbom-cve-check 1.4.0 writes for a CVE its compiled-source filter drops:
 # the record names the files the fix touches and none is in the build's list of
 # sources (analysis/compiled_sources.py). A recipe's own CVE_STATUS can carry the
-# same detail, with its own reason as the description, so both are matched.
+# same detail, with its own reason as the description, so the description
+# tells them apart. Matching the exact text alone would fail open if a scanner
+# bump reworded it, so any description that speaks of compiling, or none at
+# all, is read as the filter's too: a recipe's own reason that does is turned
+# as well, which errs on the affected side.
 COMPILED_SOURCE_DETAIL = "not-applicable-config"
 COMPILED_SOURCE_DESCRIPTION = "vulnerable_code_not_present: Source code not compiled by config"
+COMPILED_SOURCE_WORD = "compiled"
 # The CPE product of a kernel. The scanner uses a kernel's list only when it
 # names files every kernel build compiles, so only a real source walk passes.
 KERNEL_PRODUCT = "linux_kernel"
@@ -410,9 +416,11 @@ def trusts_compiled_sources(build, products, compiled_sources):
     return bool(compiled_sources(build))
 
 def _is_compiled_source_ignore(issue):
-    return (issue.get("status") == "Ignored"
-            and issue.get("detail") == COMPILED_SOURCE_DETAIL
-            and issue.get("description") == COMPILED_SOURCE_DESCRIPTION)
+    if issue.get("status") != "Ignored" or issue.get("detail") != COMPILED_SOURCE_DETAIL:
+        return False
+    description = issue.get("description")
+    return (not isinstance(description, str) or not description
+            or COMPILED_SOURCE_WORD in description.lower())
 
 def _listed_status(item, status):
     """A listed CVE's status: its own at status All, else the report's."""
@@ -436,13 +444,24 @@ def _settle(cves, status, stats):
             stats[_FILTERED_COUNTER[cve["status"]]] += 1
     return kept
 
+# The detail an Ignored CVE carries when upstream will not fix it, which the
+# consumer binds as affected.
+WONTFIX_DETAIL = "upstream-wontfix"
+
 def _severity(item, status):
-    """How bad a listed CVE is, for two entries of one record that disagree:
-    Unpatched outright, then Unpatched this report turned from an untrusted
-    compiled-source Ignored, then anything else."""
-    if _listed_status(item, status) != "Unpatched":
-        return 0
-    return 1 if "scanner" in item else 2
+    """How bad a listed CVE is, for two entries of one record that disagree, by
+    the consumer's verdict: affected (Unpatched outright, and Ignored as
+    upstream-wontfix), then Unpatched this report turned from an untrusted
+    compiled-source Ignored, then anything else. A tie keeps the entry read
+    first, and manifests are read in sorted order."""
+    listed = _listed_status(item, status)
+    if listed == "Unpatched":
+        return 1 if "scanner" in item else 2
+    detail = item.get("detail")
+    if (listed == "Ignored" and isinstance(detail, str)
+            and detail.split(":", 1)[0].strip() == WONTFIX_DETAIL):
+        return 2
+    return 0
 
 def _entry_products(entry):
     products = entry.get("products")
@@ -545,7 +564,8 @@ def read_cve_data(manifests, builds, stats, status="Unpatched", summary=True,
                 issue_status = issue.get("status")
                 scanner = None
                 if not trusted and _is_compiled_source_ignore(issue):
-                    scanner = {k: issue[k] for k in ("status", "detail", "description")}
+                    # The report's contract requires all three keys.
+                    scanner = {k: issue.get(k, "") for k in ("status", "detail", "description")}
                     issue = {k: v for k, v in issue.items() if k not in scanner}
                     issue_status = "Unpatched"
                 if issue_status not in CVE_STATUSES:
@@ -657,6 +677,15 @@ def not_covered_builds(coverage_record):
                 raise ValueError("alt_not_covered gives %s:%s no reason" % (mc, recipe))
             found.setdefault(build_id(mc, recipe), reason)
     return found
+
+def unscanned_alternates(report):
+    """The alternate builds of a version 2 report that came back unscanned
+    though the feed document did not leave them out, sorted. Each binds as
+    build-unscanned, so a scan that lost one is worth a warning."""
+    return sorted(
+        bid for bid, build in (report.get("builds") or {}).items()
+        if split_build_id(bid)[0] and isinstance(build, dict)
+        and build.get("coverage") == COVERAGE_UNSCANNED and "not_covered" not in build)
 
 def packages_digest(packages):
     """sha256 over each package build, sorted by name, version and
@@ -1225,7 +1254,7 @@ def main():
         help="the list of RPMs do_multikernel_merge published from that "
         "multiconfig, ${DEPLOY_DIR}/avocado-multikernel/<mc>-rpms.txt: a recipe "
         "with an RPM on it that no --alt-recipe names is read too, and is "
-        "unscanned, not covered. scarthgap's build reads this list (use it with "
+        "unscanned, not covered. scarthgap's build reads this list (needs "
         "--merge-by-multiconfig); wrynose's merge publishes only the named "
         "recipes. Repeatable")
     parser.add_argument(
@@ -1307,6 +1336,11 @@ def main():
     if unnamed:
         parser.error("--alt-merged-rpms names multiconfig(s) with no --alt-recipe: %s"
                      % ", ".join(unnamed))
+    if merged and not args.merge_by_multiconfig:
+        # Only scarthgap's merge writes the list, and it publishes a
+        # multiconfig's whole tree at once: ranking pair by pair would give
+        # an RPM to another build than the build's own report does.
+        parser.error("--alt-merged-rpms needs --merge-by-multiconfig")
     alt_trees = [(mc, path, alt_recipes.get(mc)) for mc, path in alt_dirs]
     for mc, path, recipes in alt_trees:
         problem = alt_tree_problem(path, recipes)

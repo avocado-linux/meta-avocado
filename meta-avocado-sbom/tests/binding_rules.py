@@ -25,6 +25,8 @@ def validate(report, manifest):
     """Raise Rejected as the service does on intake."""
     if report.get("version") != "2":
         raise Rejected("report.version %s is not supported" % report.get("version"))
+    if report.get("status") != "All":
+        raise Rejected("report.status %s is not All" % report.get("status"))
     builds = report.get("builds")
     if not isinstance(builds, dict):
         raise Rejected("builds is not a map")
@@ -32,13 +34,24 @@ def validate(report, manifest):
         if not isinstance(build.get("recipe"), str) or build.get("coverage") not in (
                 "scanned", "no-cve-record", "unscanned"):
             raise Rejected("builds.%s is malformed" % bid)
-    for name, entries in report["packages"].items():
+    # Only names the manifest reaches: the rest are never bound.
+    for name in {rpm["name"] for rpm in manifest["packages"]}:
+        entries = report["packages"].get(name)
+        if entries is None:
+            continue
         if not isinstance(entries, list) or not entries:
             raise Rejected("packages.%s is not a non-empty list" % name)
         seen = set()
         for entry in entries:
-            if entry.get("build") not in builds:
-                raise Rejected("packages.%s names unknown build %s" % (name, entry.get("build")))
+            bid = entry.get("build")
+            if not isinstance(entry.get("version"), str) or not isinstance(bid, str) or not bid:
+                raise Rejected("packages.%s must have a version and a build" % name)
+            if bid not in builds:
+                raise Rejected("packages.%s names unknown build %s" % (name, bid))
+            # A package with no PKGV is listed at version "". No RPM can join
+            # it, so the service skips it, however many there are.
+            if not entry["version"]:
+                continue
             key = normalize(entry["version"])
             if key in seen:
                 raise Rejected("packages.%s lists %s twice" % (name, key))
@@ -54,7 +67,7 @@ def package_build(report, rpm):
     version-release. None when there is none."""
     want = normalize("%s-%s" % (rpm["version"], rpm["release"]))
     for entry in report["packages"].get(rpm["name"], ()):
-        if normalize(entry["version"]) == want:
+        if entry["version"] and normalize(entry["version"]) == want:
             return entry
     return None
 

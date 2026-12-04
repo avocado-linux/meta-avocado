@@ -1051,6 +1051,32 @@ class ScanTest(Trees, unittest.TestCase):
         # The setting does not cover the RT kernel, so nothing is filtered.
         self.assertEqual(result["jetson-rt:linux-yocto-rt"]["CVE-2026-1001"][0], "Unpatched")
 
+    def test_the_report_reads_the_filters_own_text(self):
+        # The report tells the filter's result from a recipe's own CVE_STATUS
+        # by this text, which sbom-cve-check 1.4.0 builds from
+        # analysis/compiled_sources.py:66 (impact_statement), joined to the
+        # justification by vuln/vex.py:171-177 and exported as "description"
+        # by export/export_yocto.py:117-119. A bump that rewords it fails here.
+        self.jetson(rt_vex=[])
+        self.run_feed_sbom()
+        self.scan()
+        out = self.top / "scan.yocto.json"
+        raw = {i["id"]: i for e in json.loads(out.read_text())["package"]
+               if e["name"] == "linux-yocto" for i in e["issue"]}
+        self.assertEqual((raw["CVE-2026-1001"]["status"], raw["CVE-2026-1001"]["detail"],
+                          raw["CVE-2026-1001"]["description"]),
+                         ("Ignored", report.COMPILED_SOURCE_DETAIL,
+                          report.COMPILED_SOURCE_DESCRIPTION))
+        # The same export, with no build trusted: turned, the scanner's word kept.
+        doc, _stats = report.build_report(
+            [str(out)], [str(self.tmp_of("") / "pkgdata" / ARCH)], machine=MACHINE,
+            status=report.STATUS_ALL, compiled_sources=set())
+        cve = {c["id"]: c for c in doc["builds"]["linux-yocto"]["cves"]}["CVE-2026-1001"]
+        self.assertEqual(cve["status"], "Unpatched")
+        self.assertEqual(cve["scanner"], {"status": "Ignored",
+                                          "detail": report.COMPILED_SOURCE_DETAIL,
+                                          "description": report.COMPILED_SOURCE_DESCRIPTION})
+
     def test_without_the_build_nothing_is_filtered(self):
         self.jetson(rt_vex=[])
         self.run_feed_sbom(compiled=())
