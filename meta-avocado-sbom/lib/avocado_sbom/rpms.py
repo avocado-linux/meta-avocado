@@ -173,13 +173,43 @@ def read_package_sizes(pkgdata_dir):
             continue
     return sizes
 
+def merged_rpms_path(deploy_dir, mc):
+    """Where avocado-multikernel.bbclass lists the RPMs it merged for mc.
+
+    The class spells the same path in shell; the two change together.
+    """
+    return os.path.join(deploy_dir, "avocado-multikernel", "%s-rpms.txt" % mc)
+
+def read_merged_rpms(path):
+    """The paths under the rpm directory one merge published, as a set.
+
+    Raises OSError when the list is absent: the merge did not run, or failed.
+    """
+    with open(path) as f:
+        return {line.strip() for line in f if line.strip()}
+
 def build_manifest(sources, machine=None, distro_version=None, now=None):
     """The document: every package the build produced, with its header digest.
 
-    sources is a list of (packages, rpm_dir): packages is
-    report.read_pkgdata()'s first return for one pkgdata directory, rpm_dir the
-    deploy directory holding that build's RPMs. A second pair covers a second
-    multiconfig, whose kernel is built at another version into its own tree.
+    sources is a list of (packages, rpm_dir), (packages, rpm_dir, published)
+    or (packages, rpm_dir, published, merged_recipes, tree_rpm_dir): packages is
+    report.read_pkgdata()'s first return for one pkgdata directory, rpm_dir
+    the deploy directory holding that build's RPMs. A further source covers a
+    second multiconfig, whose kernel is built at another version into its own
+    tree. Only part of that tree reaches the feed, so its source carries
+    published, read_merged_rpms()'s set, and rpm_dir is the feed's: a package
+    whose file the merge did not publish is left out, and a published file
+    that is missing is an error. A published file no package names, an older
+    release, is not listed, as the default tree's older releases are not.
+
+    merged_recipes names the recipes the merge copies from that tree. The
+    merge publishes every RPM such a recipe wrote, so one of their packages
+    whose file is not on the list means the list was written by an earlier
+    merge and this build was never merged: an error, not a package left out.
+    Only a package with no RPM to merge is excused: an explicit PKGSIZE of 0,
+    and no file for it in tree_rpm_dir, that tree's own deploy directory. An
+    empty package with ALLOW_EMPTY still writes an RPM, so its size alone does
+    not say.
 
     pkgdata says which version and release of each package this build made, and
     the deploy directory keeps every release ever built, so the file is named
@@ -191,18 +221,32 @@ def build_manifest(sources, machine=None, distro_version=None, now=None):
     never skipped: a package missing here reads as unassessed downstream, which
     is a claim about the build and not a note about this file.
     """
-    if not any(packages for packages, _rpm_dir in sources):
+    if not any(source[0] for source in sources):
         raise ManifestError(["pkgdata names no package, so there is nothing to "
                              "list"])
 
     entries = {}
     problems = []
-    for packages, rpm_dir in sources:
+    for source in sources:
+        packages, rpm_dir = source[:2]
+        published = source[2] if len(source) > 2 else None
+        merged_recipes = source[3] if len(source) > 3 else None
+        tree_rpm_dir = source[4] if len(source) > 4 else None
+        tree_index = None
         try:
             index = _index_rpm_dir(rpm_dir)
         except OSError as e:
             problems.append("cannot list %s: %s" % (rpm_dir, e))
             continue
+
+        # {stem: [path, ...]}: the file name is <stem>.<arch>.rpm under <arch>/.
+        published_stems = {}
+        for path in published or ():
+            arch, _sep, filename = path.partition("/")
+            suffix = ".%s.rpm" % arch
+            if arch and filename.endswith(suffix):
+                published_stems.setdefault(filename[:-len(suffix)], []).append(path)
+        listed = 0
 
         for name in sorted(packages):
             version = packages[name]["version"]
@@ -225,7 +269,48 @@ def build_manifest(sources, machine=None, distro_version=None, now=None):
             stem = "%s-%s-%s" % (name, rpm_version, pkgr)
 
             found = [arch for arch, files in sorted(index.items())
-                     if "%s.%s.rpm" % (stem, arch) in files]
+                     if "%s.%s.rpm" % (stem, arch) in files
+                     and (published is None
+                          or "%s/%s.%s.rpm" % (arch, stem, arch) in published)]
+            # Every published copy must be there, not just one: a stem listed
+            # under two arches with one file gone would otherwise pass.
+            missing = [path for path in published_stems.get(stem, ())
+                       if path.partition("/")[0] not in found]
+            if missing:
+                problems.append("%s: the merge published %s, but it is not "
+                                "under %s" % (name, ", ".join(sorted(missing)),
+                                              rpm_dir))
+                continue
+            if not found and published is not None:
+                if (merged_recipes is not None
+                        and packages[name].get("recipe") in merged_recipes):
+                    if packages[name].get("size") == 0 and tree_rpm_dir is not None:
+                        if tree_index is None:
+                            try:
+                                tree_index = _index_rpm_dir(tree_rpm_dir)
+                            except OSError as e:
+                                # Unconfirmed, so not excused.
+                                tree_index = False
+                                problems.append("cannot list %s: %s"
+                                                % (tree_rpm_dir, e))
+                        if (tree_index is not False and not any(
+                                "%s.%s.rpm" % (stem, arch) in files
+                                for arch, files in tree_index.items())):
+                            # package_rpm wrote no RPM for it.
+                            continue
+                    older = sorted(
+                        "%s-%s" % tuple(listed_stem.rsplit("-", 2)[1:])
+                        for listed_stem in published_stems
+                        if listed_stem.rsplit("-", 2)[0] == name)
+                    problems.append(
+                        "%s: pkgdata says this build made %s, which the merge "
+                        "list does not name%s; the merge list is older than "
+                        "this build; rerun the feed build"
+                        % (name, version, " (it lists %s)" % ", ".join(older)
+                           if older else ""))
+                    continue
+                # Built in that tree by a recipe the merge does not copy.
+                continue
             if not found:
                 # package_rpm writes no RPM for a package that holds nothing
                 # unless ALLOW_EMPTY, while pkgdata still names it: PKGSIZE 0
@@ -275,6 +360,7 @@ def build_manifest(sources, machine=None, distro_version=None, now=None):
                 "sha256header": header["sha256header"],
                 "file": relative,
             }
+            listed += 1
             key = (entry["name"], entry["arch"], entry["version"], entry["release"])
             seen = entries.get(key)
             if seen is None:
@@ -285,6 +371,13 @@ def build_manifest(sources, machine=None, distro_version=None, now=None):
                                 "headers (%s and %s), so the list cannot name one"
                                 % (name, key[0], key[2], key[3], key[1],
                                    seen["sha256header"], entry["sha256header"]))
+
+        # Every merge publishes at least the alt kernel, so a list that names
+        # none of this build's packages is another build's.
+        if published is not None and not listed:
+            problems.append("none of the %d RPM(s) the merge published under %s "
+                            "is one the pkgdata beside it names, so the list "
+                            "is from another build" % (len(published), rpm_dir))
 
     if problems:
         raise ManifestError(problems)
