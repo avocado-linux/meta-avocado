@@ -141,23 +141,28 @@ class BootChainTests(unittest.TestCase):
 
     def test_malformed_entries_are_skipped_as_the_report_skips_them(self):
         path = self.write("entries.json", {"package": [
-            {"name": ["u-boot"], "version": "1"},
-            {"name": "", "version": "1"},
-            {"name": "optee-os", "version": 1},
-            {"name": "tf-a", "version": "1"},
+            {"name": ["u-boot"], "version": "1", "issue": []},
+            {"name": "", "version": "1", "issue": []},
+            {"name": "optee-os", "version": 1, "issue": []},
+            {"name": "tf-a", "version": "1", "issue": []},
+            {"name": "trusted-firmware-m", "version": "1"},
+            {"name": "imx-boot", "version": "1", "issue": [{"id": ""}]},
         ]})
         self.assertEqual(
-            scaninputs.uncovered_boot_chain([path], ["u-boot", "optee-os", "tf-a"]),
-            ["u-boot", "optee-os"])
+            scaninputs.uncovered_boot_chain(
+                [path], ["u-boot", "optee-os", "tf-a", "trusted-firmware-m", "imx-boot"]),
+            ["u-boot", "optee-os", "trusted-firmware-m", "imx-boot"])
 
     def test_agrees_with_the_report_reader(self):
         from avocado_sbom import report
         paths = [self.manifest("u-boot"), self.write("list.json", []),
                  self.write("e.json", {"package": [{"name": "tf-a", "version": 2},
                                                    {"name": "optee-os", "version": "1",
-                                                    "issue": []}]})]
-        _, scanned = report.read_cve_data(paths, {}, report.Stats())
-        self.assertEqual(scaninputs.manifest_recipes(paths), scanned)
+                                                    "issue": []},
+                                                   {"name": "imx-boot", "version": "1"}]})]
+        _, coverage = report.read_cve_data(paths, {}, report.Stats())
+        self.assertEqual(scaninputs.manifest_recipes(paths), coverage.seen)
+        self.assertEqual(coverage.seen, {"u-boot", "optee-os"})
 
     def test_nothing_listed_nothing_named(self):
         self.assertEqual(scaninputs.uncovered_boot_chain([self.manifest("u-boot")], []), [])

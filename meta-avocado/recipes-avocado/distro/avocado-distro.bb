@@ -2,8 +2,16 @@ SUMMARY = "Meta-target to build Avocado OS core images and nativesdk toolchain"
 LICENSE = "Apache-2.0"
 
 PV = "${DISTRO_VERSION}"
+# Compiles nothing: do_compile writes the repo map in python, the multi-kernel
+# merge copies files, and every other task is noexec. Without the default cross
+# toolchain and libc, a task that waits for do_multikernel_merge (the feed-scope
+# report's) has no toolchain staged into its sysroot.
+INHIBIT_DEFAULT_DEPS = "1"
 
 inherit avocado-repo-map avocado-multikernel
+# Ships no package, and its build SPDX task would follow do_compile through the
+# whole feed (a feed-scope report asks for every recipe's in this graph).
+inherit avocado-nospdx
 
 # Ensure compile task runs after dependencies
 do_compile[depends] += "avocado-core:do_build"
