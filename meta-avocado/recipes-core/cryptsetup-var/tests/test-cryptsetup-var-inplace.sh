@@ -456,6 +456,40 @@ touch "$s/luks" "$s/tpm0"
 run "$s" >/dev/null 2>&1 && bad "accepted a malformed PCR list" || ok "a malformed AVOCADO_VAR_TPM2_PCRS fails the unit"
 grep -q "^cryptsetup" "$s/log" && bad "cryptsetup ran with a malformed PCR list" || ok "no cryptsetup call with a malformed PCR list"
 
+# --- LUKS2 metadata size (AVOCADO_VAR_LUKS2_METADATA_SIZE) ---
+cp "$script" "$work/sd/cryptsetup-var.sh"
+# Default (placeholder unsubstituted): cryptsetup's own size, no flag.
+s="$work/md-default-format"
+mkdir -p "$s"
+run "$s" || bad "md-default-format script exit"
+grep -q "^cryptsetup luksFormat" "$s/log" && ! grep -q -- "--luks2-metadata-size" "$s/log" \
+  && ok "the default format keeps cryptsetup's metadata size" || bad "default format: $(grep luksFormat "$s/log" || echo none)"
+
+sed -i "s|@AVOCADO_VAR_LUKS2_METADATA_SIZE@|64k|" "$work/sd/cryptsetup-var.sh"
+s="$work/md-64k-format"
+mkdir -p "$s"
+run "$s" || bad "md-64k-format script exit"
+grep -q -- "^cryptsetup luksFormat .*--luks2-metadata-size 64k " "$s/log" && ok "a blank partition is formatted with the machine's metadata size" || bad "64k format: $(grep luksFormat "$s/log" || echo none)"
+
+s="$work/md-64k-inplace"
+mkdir -p "$s"
+echo btrfs >"$s/fstype"
+echo 134217728 >"$s/fsbytes"
+run "$s" || bad "md-64k-inplace script exit"
+grep -q -- "^cryptsetup reencrypt --encrypt .*--luks2-metadata-size 64k " "$s/log" && ok "an in-place encrypt uses the machine's metadata size" || bad "64k reencrypt: $(grep reencrypt "$s/log" || echo none)"
+
+s="$work/md-64k-existing"
+mkdir -p "$s"
+touch "$s/luks"
+run "$s" || bad "md-64k-existing script exit"
+grep -q -- "--luks2-metadata-size" "$s/log" && bad "touched the metadata of an existing container" || ok "an existing container is opened as it is"
+
+sed -i "s|^LUKS2_METADATA_SIZE='64k'|LUKS2_METADATA_SIZE='60k'|" "$work/sd/cryptsetup-var.sh"
+s="$work/md-bad"
+mkdir -p "$s"
+run "$s" >/dev/null 2>&1 && bad "accepted a malformed metadata size" || ok "a malformed AVOCADO_VAR_LUKS2_METADATA_SIZE fails the unit"
+grep -q "^cryptsetup" "$s/log" && bad "cryptsetup ran with a malformed metadata size" || ok "no cryptsetup call with a malformed metadata size"
+
 echo
 echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]

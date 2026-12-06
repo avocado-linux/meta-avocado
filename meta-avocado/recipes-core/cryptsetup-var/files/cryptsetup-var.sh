@@ -149,6 +149,28 @@ esac
 TPM2_POLICY="PCR ${TPM2_PCRS}"
 [ -n "$TPM2_PCRS" ] || TPM2_POLICY="no PCRs, TPM-bound"
 
+# Size of each LUKS2 metadata copy (cryptsetup --luks2-metadata-size), from
+# AVOCADO_VAR_LUKS2_METADATA_SIZE in the machine conf, applied only when the
+# container is created (format or in-place encrypt). Empty keeps cryptsetup's
+# 16 KiB, whose ~12 KiB JSON area holds every keyslot and token. A hardware key
+# backend whose blob is larger (QCS6490's QTEE backend stores the TA's
+# encrypted storage, ~24 KiB of base64) needs a machine to raise it; a
+# container made before that keeps its
+# header, and its hardware token import then fails like any other enrolment
+# failure (degraded under auto, refused under an explicit mode).
+LUKS2_METADATA_SIZE='@AVOCADO_VAR_LUKS2_METADATA_SIZE@'
+case "$LUKS2_METADATA_SIZE" in
+  @*@) LUKS2_METADATA_SIZE= ;;
+esac
+case "$LUKS2_METADATA_SIZE" in
+  '' | 16k | 32k | 64k | 128k | 256k | 512k | 1m | 2m | 4m) ;;
+  *)
+    echo "cryptsetup-var: invalid AVOCADO_VAR_LUKS2_METADATA_SIZE '$LUKS2_METADATA_SIZE' (16k..4m, a power of two)" >&2
+    exit 1
+    ;;
+esac
+METADATA_OPT=${LUKS2_METADATA_SIZE:+--luks2-metadata-size $LUKS2_METADATA_SIZE}
+
 # An explicit var.hardware=caam|tpm2 is a promise that /var is reachable only
 # through that engine's keyslot. Wherever the promise cannot be kept, leaving
 # the boot on the derived key is precisely the fallback the mode exists to
@@ -702,13 +724,14 @@ encrypt_in_place() {
   fi
   echo "cryptsetup-var: first boot - encrypting existing $fstype on $VAR_DEV in place${size_opt:+ ($size_opt)}"
   echo "cryptsetup-var: ${work_mib} MiB to convert - one-time migration, resumes after a power cut${progress_opt:+, progress every 30 s}"
-  # shellcheck disable=SC2086 # size_opt / progress_opt are two words on purpose
+  # shellcheck disable=SC2086 # size_opt / progress_opt / METADATA_OPT are two words on purpose
   cryptsetup reencrypt --encrypt \
     --type luks2 \
     --cipher aes-xts-plain64 \
     --key-size 512 \
     --hash sha256 \
     --reduce-device-size 32M \
+    $METADATA_OPT \
     $size_opt \
     $progress_opt \
     --key-file "$KEY_FILE" \
@@ -736,11 +759,14 @@ cryptsetup isLuks "$VAR_DEV" 2>/dev/null || {
     encrypt_in_place "$existing_fs"
   else
     echo "cryptsetup-var: first boot - formatting $VAR_DEV as LUKS2"
+    # METADATA_OPT is a flag and its value, or nothing.
+    # shellcheck disable=SC2086
     cryptsetup luksFormat \
       --type luks2 \
       --cipher aes-xts-plain64 \
       --key-size 512 \
       --hash sha256 \
+      $METADATA_OPT \
       --key-file "$KEY_FILE" \
       --batch-mode \
       "$VAR_DEV"

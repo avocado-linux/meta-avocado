@@ -48,12 +48,19 @@ SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 # bound to the TPM alone (see cryptsetup-var.sh).
 AVOCADO_VAR_TPM2_PCRS ?= "7"
 
+# Size of each LUKS2 metadata copy for a newly created /var container
+# (cryptsetup --luks2-metadata-size: 16k..4m). Empty = cryptsetup's 16k. A
+# machine whose hardware key backend stores a large blob in the LUKS2 header
+# raises it; an existing container keeps the header it was made with.
+AVOCADO_VAR_LUKS2_METADATA_SIZE ?= ""
+
 S = "${UNPACKDIR}"
 
 do_install() {
     install -d ${D}${libexecdir}/cryptsetup-var
     install -m 0750 ${UNPACKDIR}/cryptsetup-var.sh ${D}${libexecdir}/cryptsetup-var/
     sed -i -e "s|@AVOCADO_VAR_TPM2_PCRS@|${AVOCADO_VAR_TPM2_PCRS}|g" \
+           -e "s|@AVOCADO_VAR_LUKS2_METADATA_SIZE@|${AVOCADO_VAR_LUKS2_METADATA_SIZE}|g" \
         ${D}${libexecdir}/cryptsetup-var/cryptsetup-var.sh
     install -m 0750 ${UNPACKDIR}/var-key.sh ${D}${libexecdir}/cryptsetup-var/
     # Optional hardware key backend, added to SRC_URI by a vendor bbappend for
