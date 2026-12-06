@@ -50,6 +50,15 @@ QCOM_XBL_CONFIG_VARIANT = "kvm"
 QCOM_BOOTIMG_ROOTFS = "/dev/disk/by-partlabel/system_a"
 AVOCADO_VAR_PART_DEV = "/dev/disk/by-partlabel/avocado"
 
+# encrypted-var: LUKS2 /var through the shared cryptsetup-var, keyed by the
+# shared default var-key.sh (Argon2id over /sys/devices/soc0/serial_number,
+# which Qualcomm's socinfo driver exposes). Declaring builds the tooling (dm-crypt
+# in the kernel via avocado-linux-qcom.inc, cryptsetup-var in the initramfs);
+# a runtime turns it on with avocado.yaml var.encrypt. No hardware keyslot yet:
+# boards with a discrete TPM add tpm2 in their own conf once the TPM is
+# reachable from the initramfs. See docs/security-capabilities.md.
+AVOCADO_SECURITY_CAPABILITIES ?= "encrypted-var"
+
 # The SoC's debug UART, wired out on every board so far.
 CONSOLE_CMDLINE ?= "console=ttyMSM0,115200n8 earlycon"
 SERIAL_CONSOLES ?= "115200;ttyMSM0"
