@@ -116,5 +116,22 @@ class KasPatches(unittest.TestCase):
             kp.series(self.patches)
 
 
+class RepoSeries(unittest.TestCase):
+    """Every patch under kas/patches is listed in its series, and every listed one exists."""
+
+    ROOT = os.path.join(os.path.dirname(__file__), "..", "..", "kas", "patches")
+
+    def test_series_match_patch_files(self):
+        if not os.path.isdir(self.ROOT):
+            self.skipTest("no kas/patches")
+        for repo, listed in kp.series(self.ROOT).items():
+            rdir = os.path.join(self.ROOT, repo)
+            sdir = next(os.path.join(rdir, s) for s in os.listdir(rdir)
+                        if os.path.isfile(os.path.join(rdir, s, "series")))
+            on_disk = sorted(f for f in os.listdir(sdir) if f.endswith(".patch"))
+            self.assertEqual(sorted(listed), on_disk, "%s: series and patch files differ" % sdir)
+            self.assertEqual(len(set(listed)), len(listed), "%s: a patch is listed twice" % sdir)
+
+
 if __name__ == "__main__":
     unittest.main()
