@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Thu, 9 Jul 2026 11:50:40 -0600
+Subject: [PATCH 3/7] wic: move sdimage.wks to files/wic
+
+Upstream oe-core commit 07e410600c41 ("sanity: Add check for old
+wks/wic paths", 2026-04-05) makes the legacy
+scripts/lib/wic/canned-wks search path a fatal sanity error under
+wrynose - it never applied under scarthgap. wic's own lookup code no
+longer scans that path at all, so this is not cosmetic: the file was
+already unreachable by wic tooling and only the sanity checker's
+message made the gap visible.
+
+Move the file to files/wic, the convention wic now expects. WKS_FILE
+in conf/machine/sama5d2-xplained.conf references only the bare
+filename, so no other change is needed.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ {scripts/lib/wic/canned-wks => files/wic}/sdimage.wks | 0
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename {scripts/lib/wic/canned-wks => files/wic}/sdimage.wks (100%)
+
+diff --git a/scripts/lib/wic/canned-wks/sdimage.wks b/files/wic/sdimage.wks
+similarity index 100%
+rename from scripts/lib/wic/canned-wks/sdimage.wks
+rename to files/wic/sdimage.wks
