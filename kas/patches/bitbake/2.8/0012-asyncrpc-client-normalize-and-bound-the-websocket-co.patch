@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Wed, 29 Jul 2026 11:42:44 -0600
+Subject: [PATCH 12/15] asyncrpc/client: normalize and bound the websocket
+ connect
+
+connect_tcp converts a connect timeout to ConnectionError because
+asyncio.TimeoutError is not an OSError before Python 3.11, so
+_send_wrapper's retry catch would otherwise miss it. connect_websocket
+passes open_timeout to websockets and never made that conversion, and
+websockets raises exactly the type that catch cannot see: its
+compatibility shim binds TimeoutError to asyncio.TimeoutError below 3.11
+and to the builtin at or above it. bitbake supports 3.8 upward, so on a
+supported interpreter a stalled accept queue reached over ws:// escaped
+the retry machinery entirely and surfaced a raw timeout to the caller
+instead of taking the reconnect path.
+
+The same call also forwarded self.timeout unfiltered. A negative timeout
+is the "unbounded" sentinel the connection classes honour, and websockets
+spells unbounded as None, so passing the negative value through inverted
+the sentinel into "time out immediately" - the opposite of what the
+caller asked for.
+
+Mirror connect_tcp on both counts: map the sentinel to None, and convert
+the timeout to ConnectionError so a ws:// peer retries on the same budget
+as a tcp:// one.
+
+Test at connect_sock rather than through _send_wrapper deliberately: from
+3.11 on, asyncio.TimeoutError is the builtin and is an OSError, so the
+retry catch does see it and the defect is invisible from above on a
+modern interpreter. Asserting the conversion directly keeps the test
+meaningful on every version bitbake supports.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/asyncrpc/client.py | 22 ++++++++++++++++-----
+ lib/bb/tests/asyncrpc.py  | 41 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 58 insertions(+), 5 deletions(-)
+
+diff --git a/lib/bb/asyncrpc/client.py b/lib/bb/asyncrpc/client.py
+index 293d3960..a10f9a13 100644
+--- a/lib/bb/asyncrpc/client.py
++++ b/lib/bb/asyncrpc/client.py
+@@ -161,11 +161,23 @@ class AsyncClient(object):
+         import websockets
+ 
+         async def connect_sock():
+-            websocket = await websockets.connect(
+-                uri,
+-                ping_interval=None,
+-                open_timeout=self.timeout,
+-            )
++            # A negative timeout is StreamConnection.recv()'s "unbounded"
++            # sentinel; websockets spells that None. Passing the negative value
++            # straight through inverts the sentinel into "time out at once".
++            open_timeout = self.timeout if self.timeout >= 0 else None
++            try:
++                websocket = await websockets.connect(
++                    uri,
++                    ping_interval=None,
++                    open_timeout=open_timeout,
++                )
++            except asyncio.TimeoutError:
++                # Same conversion connect_tcp does, and for the same reason:
++                # before Python 3.11 asyncio.TimeoutError is not an OSError, so
++                # _send_wrapper's retry catch would miss the open_timeout that
++                # websockets raises here and a stalled accept queue would fail
++                # hard instead of taking the reconnect path.
++                raise ConnectionError("Timed out connecting to %s" % uri)
+             return WebsocketConnection(websocket, self.timeout)
+ 
+         self._connect_sock = connect_sock
+diff --git a/lib/bb/tests/asyncrpc.py b/lib/bb/tests/asyncrpc.py
+index 788c2eda..af7f2038 100644
+--- a/lib/bb/tests/asyncrpc.py
++++ b/lib/bb/tests/asyncrpc.py
+@@ -8,7 +8,10 @@
+ 
+ import asyncio
+ import logging
++import sys
++import types
+ import unittest
++from unittest import mock
+ 
+ from bb.asyncrpc.client import (
+     MAX_CONNECT_RETRIES,
+@@ -105,3 +108,41 @@ class RetryBudgets(unittest.TestCase):
+         self.assertEqual(client.sock_attempts, 1)
+         self.assertEqual(client.handshake_attempts, 1)
+         self.assertEqual(client.proc_attempts, 1)
++
++
++class WebsocketConnect(unittest.TestCase):
++    def test_open_timeout_is_converted_to_connection_error(self):
++        async def fake_connect(uri, **kwargs):
++            # What websockets raises when open_timeout expires. Before Python
++            # 3.11 this is asyncio.TimeoutError, which is not an OSError, so it
++            # escapes _send_wrapper's retry catch entirely.
++            raise asyncio.TimeoutError("timed out during opening handshake")
++
++        client = AsyncClient("test", "1.0", logger, timeout=1)
++        fake = types.ModuleType("websockets")
++        fake.connect = fake_connect
++
++        with mock.patch.dict(sys.modules, {"websockets": fake}):
++            asyncio.run(client.connect_websocket("ws://example.invalid:1234"))
++            with self.assertRaises(ConnectionError):
++                asyncio.run(client._connect_sock())
++
++    def test_negative_timeout_leaves_the_open_unbounded(self):
++        seen = {}
++
++        async def fake_connect(uri, **kwargs):
++            seen.update(kwargs)
++            return object()
++
++        client = AsyncClient("test", "1.0", logger, timeout=-1)
++        fake = types.ModuleType("websockets")
++        fake.connect = fake_connect
++
++        with mock.patch.dict(sys.modules, {"websockets": fake}):
++            asyncio.run(client.connect_websocket("ws://example.invalid:1234"))
++            asyncio.run(client._connect_sock())
++
++        # A negative timeout is the "unbounded" sentinel the connection classes
++        # honour; websockets spells that None. Passing the negative value
++        # through would invert it into "time out immediately".
++        self.assertIsNone(seen["open_timeout"])

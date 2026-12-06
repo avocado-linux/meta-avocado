@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Tue, 28 Jul 2026 16:12:12 -0600
+Subject: [PATCH 09/15] bb/utils: mkdirhier: derive the last-attempt test from
+ one constant
+
+`range(5)` and `attempt == 4` were two literals that had to agree, and the
+failure when they drift is silent rather than loud. Shrinking the bound makes
+`last_attempt` unreachable, so every iteration takes `continue`, control falls
+off the loop, and mkdirhier returns None having created no directory and
+raised nothing - breaking the mkdir -p postcondition the retry was added to
+protect, and converting a direct makedirs ESTALE into a silent success.
+
+Confirmed by running the function with makedirs stubbed to raise ESTALE:
+range(5) raises OSError(116), range(3) returns None.
+
+One MKDIRHIER_ATTEMPTS constant with `attempt == MKDIRHIER_ATTEMPTS - 1`, so
+the bound and the test cannot disagree.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/utils.py | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/lib/bb/utils.py b/lib/bb/utils.py
+index e916d2c5..59d7157a 100644
+--- a/lib/bb/utils.py
++++ b/lib/bb/utils.py
+@@ -765,8 +765,16 @@ def mkdirhier(directory):
+     # concurrent rmdir removed mid-create (ENOENT). Both are transient, so retry
+     # a bounded number of times (letting the attribute cache settle) rather than
+     # aborting the build; a losing racer then converges instead of failing.
+-    for attempt in range(5):
+-        last_attempt = attempt == 4
++    #
++    # One constant, not two literals that have to agree: with a separate
++    # `attempt == 4` the pair can drift, and shrinking the bound below it makes
++    # `last_attempt` unreachable, so every iteration continues, control falls off
++    # the loop, and mkdirhier returns None having created nothing and raised
++    # nothing - a silent breach of the mkdir -p postcondition this retry exists
++    # to protect.
++    MKDIRHIER_ATTEMPTS = 5
++    for attempt in range(MKDIRHIER_ATTEMPTS):
++        last_attempt = attempt == MKDIRHIER_ATTEMPTS - 1
+         try:
+             os.makedirs(directory)
+             return

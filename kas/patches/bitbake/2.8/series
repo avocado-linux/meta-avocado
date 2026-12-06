@@ -1,0 +1,15 @@
+0001-fetch2-git-detect-LFS-in-subdir-.gitattributes-and-p.patch
+0002-bb-utils-mkdirhier-tolerate-EEXIST-from-concurrent-N.patch
+0003-bb-utils-mkdirhier-retry-transient-ESTALE-ENOENT-on-.patch
+0004-asyncrpc-bound-the-client-TCP-unix-connect-on-self.t.patch
+0005-bb-tolerate-ESTALE-in-mkdirhier-close-socket-on-fail.patch
+0006-asyncrpc-client-raise-ConnectionError-on-a-timed-out.patch
+0007-bb-utils-mkdirhier-retry-an-unconfirmable-EEXIST-ins.patch
+0008-asyncrpc-client-close-the-shielded-connect-on-cancel.patch
+0009-bb-utils-mkdirhier-derive-the-last-attempt-test-from.patch
+0010-asyncrpc-client-budget-connect-retries-separately-fr.patch
+0011-asyncrpc-client-bill-handshake-failures-to-the-reque.patch
+0012-asyncrpc-client-normalize-and-bound-the-websocket-co.patch
+0013-bb-utils-mkdirhier-lift-the-attempt-bound-to-module-.patch
+0014-bb-utils-mkdirhier-never-report-success-without-a-di.patch
+0015-bb-asyncrpc-bound-retries-by-wall-clock-and-drop-the.patch
