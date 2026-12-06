@@ -270,6 +270,7 @@ or a hardware/virtual TPM as the sealing device for `encrypted-var`.
 | qemuarm64 / qemux86-64 | built | — | — | `by-partlabel/var` | fTPM / swtpm |
 | intel-x86-64-v* | — (`tpm2` only) | — | — | `by-partlabel/var` | |
 | raspberrypi* | — (declares `""`) | — | — | `/dev/mmcblk0p3` | MBR, no dm-crypt fragment yet |
+| rb3gen2, rubikpi3 | built | — | built | `by-partlabel/avocado` | UKI boot: root hash in each slot's UKI command line, per-slot `system_hash_a/b`; key from the SoC serial (`qcom-socinfo` built in); a board with a TPM sets `tpm2` (Qualcomm firmware measures nothing, so `AVOCADO_VAR_TPM2_PCRS=""`: TPM-bound keyslot) |
 
 ## 4. What a `complete` build means
 
