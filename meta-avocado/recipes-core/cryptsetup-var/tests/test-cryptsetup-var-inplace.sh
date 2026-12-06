@@ -110,7 +110,7 @@ printf '#!/bin/sh\necho "0 4194304 crypt aes-xts-plain64 :64:logon:x 0 %s 32768 
 printf '#!/bin/sh\nexit 0\n' >"$work/bin/modprobe"
 # The stub expands $STATE when it runs, not when it is written.
 # shellcheck disable=SC2016
-printf '#!/bin/sh\n[ -e "$STATE/refuse_tpm2_enroll" ] && exit 1\nexit 0\n' >"$work/bin/systemd-cryptenroll"
+printf '#!/bin/sh\necho "systemd-cryptenroll $*" >> "$LOG"\n[ -e "$STATE/refuse_tpm2_enroll" ] && exit 1\nexit 0\n' >"$work/bin/systemd-cryptenroll"
 # hardware key backend stub: probe obeys $STATE/hwkey_down; derive = the blob reversed
 cat >"$work/hwkey.sh" <<'S'
 #!/bin/sh
@@ -426,6 +426,35 @@ if unshare -rm bash -c "
     sh '$work/sd/cryptsetup-var.sh' '$blk'" >"$s/out" 2>&1; then bad "script succeeded on a mounted var partition"; else ok "a mounted var partition is refused (unit fails -> emergency)"; fi
 grep -q "already mounted" "$s/out" && ok "refusal names the mounted device" || bad "no refusal message: $(cat "$s/out")"
 grep -q "^cryptsetup" "$s/log" && bad "cryptsetup was invoked on a mounted device" || ok "no cryptsetup call before the refusal"
+
+# --- TPM2 PCR policy (AVOCADO_VAR_TPM2_PCRS) ---
+# Default (raw script, placeholder unsubstituted): sealed to PCR 7, as on x86
+# and Jetson UEFI, which measure Secure Boot state there.
+s="$work/pcr-default"
+mkdir -p "$s"
+touch "$s/luks" "$s/tpm0"
+run "$s" || bad "pcr-default script exit"
+grep -q -- "^systemd-cryptenroll .*--tpm2-pcrs=7 " "$s/log" && ok "the TPM2 keyslot is sealed to PCR 7 by default" || bad "default enrol: $(grep cryptenroll "$s/log" || echo none)"
+grep -q "^VAR_TPM2_PCRS=7$" "$s/posture" && ok "posture reports the PCR set" || bad "posture: $(cat "$s/posture" 2>/dev/null)"
+
+# A machine whose firmware measures nothing (Qualcomm) sets it empty: the
+# keyslot is bound to the TPM alone, and posture says so.
+sed -i "s|@AVOCADO_VAR_TPM2_PCRS@||" "$work/sd/cryptsetup-var.sh"
+s="$work/pcr-none"
+mkdir -p "$s"
+touch "$s/luks" "$s/tpm0"
+echo tpm2 >"$s/hardware"
+run "$s" || bad "pcr-none script exit"
+grep -q -- "^systemd-cryptenroll .*--tpm2-pcrs= " "$s/log" && ok "an empty AVOCADO_VAR_TPM2_PCRS seals to the TPM alone" || bad "empty-PCR enrol: $(grep cryptenroll "$s/log" || echo none)"
+grep -q "^VAR_TPM2_PCRS=none$" "$s/posture" && ok "posture reports no PCRs" || bad "posture: $(cat "$s/posture" 2>/dev/null)"
+
+# A malformed value is refused before anything touches the disk.
+sed -i "s|^TPM2_PCRS=''|TPM2_PCRS='7,11'|" "$work/sd/cryptsetup-var.sh"
+s="$work/pcr-bad"
+mkdir -p "$s"
+touch "$s/luks" "$s/tpm0"
+run "$s" >/dev/null 2>&1 && bad "accepted a malformed PCR list" || ok "a malformed AVOCADO_VAR_TPM2_PCRS fails the unit"
+grep -q "^cryptsetup" "$s/log" && bad "cryptsetup ran with a malformed PCR list" || ok "no cryptsetup call with a malformed PCR list"
 
 echo
 echo "passed: $pass  failed: $fail"

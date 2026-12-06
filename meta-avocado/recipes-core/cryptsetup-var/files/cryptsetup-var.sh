@@ -128,6 +128,27 @@ VAR_HARDWARE=$(cat /etc/avocado/var-hardware 2>/dev/null || echo auto)
 # Overridable only so the host test can drive the TPM paths without a TPM.
 TPM_DEV="${TPM_DEV:-/dev/tpm0}"
 
+# The PCRs the TPM2 keyslot is sealed to: AVOCADO_VAR_TPM2_PCRS in the
+# machine conf, substituted at install ("7" by default: the Secure Boot policy
+# the firmware measures on x86 and Jetson UEFI). Empty seals to the TPM alone,
+# for firmware that measures nothing into the TPM (Qualcomm's: there PCR 7
+# stays unextended and systemd-cryptenroll cannot build a policy on it). The
+# keyslot then binds /var to that TPM chip; what keeps a foreign OS from asking
+# it is verified boot, not the PCRs. An unsubstituted placeholder (the host
+# test runs the raw script) means the default.
+TPM2_PCRS='@AVOCADO_VAR_TPM2_PCRS@'
+case "$TPM2_PCRS" in
+  @*@) TPM2_PCRS=7 ;;
+esac
+case "$TPM2_PCRS" in
+  *[!0-9+]*)
+    echo "cryptsetup-var: invalid AVOCADO_VAR_TPM2_PCRS '$TPM2_PCRS' (digits joined by +, or empty)" >&2
+    exit 1
+    ;;
+esac
+TPM2_POLICY="PCR ${TPM2_PCRS}"
+[ -n "$TPM2_PCRS" ] || TPM2_POLICY="no PCRs, TPM-bound"
+
 # An explicit var.hardware=caam|tpm2 is a promise that /var is reachable only
 # through that engine's keyslot. Wherever the promise cannot be kept, leaving
 # the boot on the derived key is precisely the fallback the mode exists to
@@ -316,6 +337,7 @@ write_posture() {
     echo "VAR_RECOVERY=${_recovery}"
     echo "VAR_UNLOCK_METHOD=${VAR_UNLOCK_METHOD}"
     echo "VAR_TPM2_TOKEN=${_tpm2_token}"
+    echo "VAR_TPM2_PCRS=${TPM2_PCRS:-none}"
     echo "VAR_TPM_DEVICE=${_tpm_dev}"
     echo "VAR_HWKEY_TOKEN=${_hwkey_token}"
     echo "VAR_HWKEY_BACKEND=${_hwkey_backend}"
@@ -530,15 +552,15 @@ ensure_tpm2_enroll() {
     return 0
   fi
 
-  echo "cryptsetup-var: enrolling TPM2 keyslot (PCR 7)"
+  echo "cryptsetup-var: enrolling TPM2 keyslot (${TPM2_POLICY})"
   # --unlock-key-file is required: without it systemd-cryptenroll prompts for a
   # passphrase and blocks forever in the initrd (no controlling tty), and the
   # raw binary key cannot pass through $PASSWORD (which cannot carry NULs).
   if systemd-cryptenroll --unlock-key-file="$KEY_FILE" \
-    --tpm2-device=auto --tpm2-pcrs=7 "$VAR_DEV"; then
-    echo "cryptsetup-var: TPM2 PCR-7 keyslot enrolled"
+    --tpm2-device=auto --tpm2-pcrs="$TPM2_PCRS" "$VAR_DEV"; then
+    echo "cryptsetup-var: TPM2 keyslot enrolled (${TPM2_POLICY})"
   else
-    degrade_or_fail tpm2 "the TPM2 PCR-7 enrol failed (firmware measured boot may be unavailable)"
+    degrade_or_fail tpm2 "the TPM2 enrol failed (${TPM2_POLICY}; firmware measured boot may be unavailable - see AVOCADO_VAR_TPM2_PCRS)"
   fi
   return 0
 }

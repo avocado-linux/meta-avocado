@@ -42,11 +42,19 @@ inherit avocado-var-device
 SYSTEMD_SERVICE:${PN} = "cryptsetup-var.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 
+# PCRs the TPM2 /var keyslot is sealed to (systemd-cryptenroll --tpm2-pcrs).
+# 7 = the Secure Boot state measured by x86 and Jetson UEFI. A machine whose
+# firmware measures nothing into the TPM sets it empty: the keyslot is then
+# bound to the TPM alone (see cryptsetup-var.sh).
+AVOCADO_VAR_TPM2_PCRS ?= "7"
+
 S = "${UNPACKDIR}"
 
 do_install() {
     install -d ${D}${libexecdir}/cryptsetup-var
     install -m 0750 ${UNPACKDIR}/cryptsetup-var.sh ${D}${libexecdir}/cryptsetup-var/
+    sed -i -e "s|@AVOCADO_VAR_TPM2_PCRS@|${AVOCADO_VAR_TPM2_PCRS}|g" \
+        ${D}${libexecdir}/cryptsetup-var/cryptsetup-var.sh
     install -m 0750 ${UNPACKDIR}/var-key.sh ${D}${libexecdir}/cryptsetup-var/
     # Optional hardware key backend, added to SRC_URI by a vendor bbappend for
     # machines with a key-wrapping engine (see var-hwkey.sh's contract in

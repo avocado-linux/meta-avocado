@@ -58,6 +58,11 @@ AVOCADO_VAR_PART_DEV = "/dev/disk/by-partlabel/avocado"
 # boards with a discrete TPM add tpm2 in their own conf once the TPM is
 # reachable from the initramfs. See docs/security-capabilities.md.
 AVOCADO_SECURITY_CAPABILITIES ?= "encrypted-var"
+# Qualcomm's boot firmware measures nothing into a TPM (no EFI TCG2), so PCR 7
+# never moves and a PCR-7 policy cannot be built: a board with a TPM seals the
+# /var keyslot to the TPM alone. Verified boot is what keeps a foreign OS from
+# asking that TPM for it.
+AVOCADO_VAR_TPM2_PCRS = ""
 
 # The SoC's debug UART, wired out on every board so far.
 CONSOLE_CMDLINE ?= "console=ttyMSM0,115200n8 earlycon"
