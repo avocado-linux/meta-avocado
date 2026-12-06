@@ -119,6 +119,7 @@ checks `/etc/avocado/var-encrypt` itself before calling `cryptsetup-var.sh`.
 |---|---|---|
 | i.MX 8M | Argon2id recovery key (SoC UID) + keyslot from a CAAM black key, blob stored as an `avocado-hwkey` LUKS2 token | CAAM-derived passphrase, Argon2id fallback |
 | i.MX 9 | SoC-UID-derived Argon2id | same key (ELE backend pending) |
+| QCS6490 / QCM6490 | Argon2id recovery key (SoC serial) + keyslot from a key held by the QTEE PKCS#11 TA, its encrypted storage stored as an `avocado-hwkey` LUKS2 token | QTEE-derived passphrase, Argon2id fallback |
 | Jetson | Argon2id recovery key + TPM2 keyslot sealed to the OP-TEE fTPM (PCR 7) | TPM2 token, Argon2id fallback |
 | qemu / x86 | Argon2id (+ swtpm / TPM2 where present) | as Jetson |
 
@@ -132,6 +133,14 @@ extra partition, travels with the container), opens with it on later boots and
 falls back to the Argon2id recovery slot when the engine refuses. The i.MX 8M
 backend wraps NXP's `caam-keygen`/`caam-crypt`: a CCM black key that CAAM only
 ever holds encrypted, the passphrase being AES-256-CBC of a fixed block under it.
+The QCS6490 backend (`qtee`) uses the PKCS#11 TA Qualcomm signs for QTEE: in the
+initramfs it runs `qtee_supplicant` on scratch storage, has the TA generate a
+non-extractable HMAC key, and packs the TA's storage files - which QTEE encrypts
+and integrity-protects under a key only that SoC holds - into the blob; the
+passphrase is HMAC-SHA256 of a fixed block under the key. The blob is ~24 KiB, so
+the machine raises `AVOCADO_VAR_LUKS2_METADATA_SIZE` to 64k to make room for the
+token; a container created before that keeps its 16 KiB header and its other
+keyslots. The RPMB listener is not installed, so QTEE never reaches RPMB.
 Posture publishes `avocado_var_hwkey` = backend name or `no`, and warns when a
 device that has the keyslot opened without it.
 
@@ -152,7 +161,8 @@ unless that key is what opened `/var` this boot. Bench recovery:
 
 **Which engine (`var.hardware`).** Default `auto`: enrol whatever engine the
 machine ships and probes OK, degrade to the derived key and report. `caam` /
-`tpm2`: that engine must hold a keyslot, and the boot fails to the emergency
+`qtee` / `tpm2`: that engine must hold a keyslot (a hardware key backend must
+also be the one installed: `caam` on a QCS6490 is refused), and the boot fails to the emergency
 target (tearing the mapping down again) rather than leaving `/var` reachable
 on the derived key. That covers all three ways it could otherwise slip
 through - the engine is unusable at preflight, an *existing* hardware keyslot
@@ -270,7 +280,7 @@ or a hardware/virtual TPM as the sealing device for `encrypted-var`.
 | qemuarm64 / qemux86-64 | built | — | — | `by-partlabel/var` | fTPM / swtpm |
 | intel-x86-64-v* | — (`tpm2` only) | — | — | `by-partlabel/var` | |
 | raspberrypi* | — (declares `""`) | — | — | `/dev/mmcblk0p3` | MBR, no dm-crypt fragment yet |
-| rb3gen2, rubikpi3 | built | — | built | `by-partlabel/avocado` | UKI boot: root hash in each slot's UKI command line, per-slot `system_hash_a/b`; key from the SoC serial (`qcom-socinfo` built in); a board with a TPM sets `tpm2` (Qualcomm firmware measures nothing, so `AVOCADO_VAR_TPM2_PCRS=""`: TPM-bound keyslot) |
+| rb3gen2, rubikpi3 | built | — | built | `by-partlabel/avocado` | UKI boot: root hash in each slot's UKI command line, per-slot `system_hash_a/b`; key from the SoC serial (`qcom-socinfo` built in) + `qtee` hardware keyslot (QTEE PKCS#11 TA, 64k LUKS2 metadata); a board with a TPM sets `tpm2` (Qualcomm firmware measures nothing, so `AVOCADO_VAR_TPM2_PCRS=""`: TPM-bound keyslot) |
 
 ## 4. What a `complete` build means
 

@@ -188,6 +188,9 @@ jobs:
       - name: i.MX /var key provider (CAAM)
         shell: bash
         run: bash meta-avocado-nxp/recipes-core/cryptsetup-var/tests/test-var-hwkey.sh
+      - name: QCS6490 /var key provider (QTEE)
+        shell: bash
+        run: bash meta-avocado-qcom/recipes-core/cryptsetup-var/tests/test-var-hwkey.sh
       - name: NanoPi R5S disk image layout and U-Boot env offsets
         shell: bash
         run: sh meta-avocado-rockchip/stone/nanopi-r5s/tests/test-build-disk-image.sh
