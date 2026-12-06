@@ -117,7 +117,7 @@ cat >"$work/hwkey.sh" <<'S'
 echo "var-hwkey $*" >> "$LOG"
 case "$1" in
   probe)  [ ! -e "$STATE/hwkey_down" ] ;;
-  name)   echo stubengine ;;
+  name)   cat "$STATE/hwkey_name" 2>/dev/null || echo stubengine ;;
   new)    echo "YmxvYg==" > "$2" ;;
   derive) { [ -e "$STATE/hwkey_down" ] || [ -e "$STATE/hwkey_stale_blob" ]; } && exit 1
           tr -d '\n' < "$2" | rev; echo ;;
@@ -298,6 +298,7 @@ echo btrfs >"$s/fstype"
 echo 134217728 >"$s/fsbytes"
 touch "$s/hwkey" "$s/hwkey_down"
 echo caam >"$s/hardware"
+echo caam >"$s/hwkey_name"
 if run "$s"; then bad "booted on the derived key although var.hardware=caam was unmet"; else ok "var.hardware=caam with the engine down refuses to fall back"; fi
 grep -q "var.hardware=caam" "$s/out" && ok "refusal names the requirement" || bad "no requirement in message: $(cat "$s/out")"
 grep -q "^cryptsetup" "$s/log" && bad "cryptsetup ran despite the refusal" || ok "nothing touched before the refusal"
@@ -307,6 +308,7 @@ s="$work/c17"
 mkdir -p "$s"
 touch "$s/luks" "$s/hwkey"
 echo caam >"$s/hardware"
+echo caam >"$s/hwkey_name"
 run "$s" || bad "case 17 script exit"
 grep -q "^cryptsetup luksAddKey" "$s/log" && ok "var.hardware=caam with the engine up enrols as usual" || bad "no enrol with engine up"
 
@@ -335,6 +337,7 @@ mkdir -p "$s"
 touch "$s/luks" "$s/hwkey" "$s/hwkey_stale_blob"
 cp "$work/c8/token" "$s/token"
 echo caam >"$s/hardware"
+echo caam >"$s/hwkey_name"
 if run "$s"; then bad "opened /var although the required caam keyslot failed"; else ok "var.hardware=caam refuses the derived fallback once a hardware token exists"; fi
 grep -q "^cryptsetup luksOpen" "$s/log" && bad "opened on the derived key: $(grep luksOpen "$s/log")" || ok "no derived open when the required engine cannot unlock"
 
@@ -352,6 +355,7 @@ s="$work/c21"
 mkdir -p "$s"
 touch "$s/luks" "$s/hwkey" "$s/refuse_addkey"
 echo caam >"$s/hardware"
+echo caam >"$s/hwkey_name"
 if run "$s"; then bad "completed the boot although the caam keyslot could not be enrolled"; else ok "var.hardware=caam aborts when enrolment fails"; fi
 grep -q "^cryptsetup luksClose var$" "$s/log" && ok "the derived-key mapping is torn down on a failed requirement" || bad "left /var open: $(grep -c luksClose "$s/log") luksClose"
 
@@ -398,6 +402,7 @@ s="$work/c21"
 mkdir -p "$s"
 touch "$s/luks" "$s/tpm2_token" "$s/hwkey"
 echo caam >"$s/hardware"
+echo caam >"$s/hwkey_name"
 run "$s" && bad "case 21: caam mode opened a TPM2-enrolled device" || ok "an explicit caam mode refuses a device enrolled only with TPM2"
 
 # --- Case 22: `auto` still tries both, so a working hardware key opens a
@@ -455,6 +460,60 @@ mkdir -p "$s"
 touch "$s/luks" "$s/tpm0"
 run "$s" >/dev/null 2>&1 && bad "accepted a malformed PCR list" || ok "a malformed AVOCADO_VAR_TPM2_PCRS fails the unit"
 grep -q "^cryptsetup" "$s/log" && bad "cryptsetup ran with a malformed PCR list" || ok "no cryptsetup call with a malformed PCR list"
+
+# --- var.hardware names the backend it requires (caam, qtee) ---
+cp "$script" "$work/sd/cryptsetup-var.sh"
+
+# qtee required and the qtee backend is up -> normal enrol, posture names it.
+s="$work/qtee-up"
+mkdir -p "$s"
+touch "$s/luks" "$s/hwkey"
+echo qtee >"$s/hardware"
+echo qtee >"$s/hwkey_name"
+run "$s" || bad "qtee-up script exit"
+grep -q "^cryptsetup luksAddKey" "$s/log" && ok "var.hardware=qtee with the qtee backend up enrols" || bad "no enrol under var.hardware=qtee"
+grep -q "^VAR_HWKEY_BACKEND=qtee$" "$s/posture" && ok "posture reports the qtee backend" || bad "posture: $(cat "$s/posture" 2>/dev/null)"
+
+# qtee required but this device's backend is another engine -> refuse before
+# touching the container, like an engine that is down.
+s="$work/qtee-wrong-backend"
+mkdir -p "$s"
+echo btrfs >"$s/fstype"
+echo 134217728 >"$s/fsbytes"
+touch "$s/hwkey"
+echo qtee >"$s/hardware"
+echo caam >"$s/hwkey_name"
+if run "$s"; then bad "var.hardware=qtee accepted a caam backend"; else ok "var.hardware=qtee refuses a device whose backend is caam"; fi
+grep -q "var.hardware=qtee but no usable qtee key backend" "$s/out" && ok "refusal names the missing backend" || bad "refusal message: $(cat "$s/out")"
+grep -q "^cryptsetup" "$s/log" && bad "cryptsetup ran despite the backend mismatch" || ok "nothing touched on a backend mismatch"
+
+# qtee required, no backend installed at all -> same refusal.
+s="$work/qtee-none-installed"
+mkdir -p "$s"
+touch "$s/luks"
+echo qtee >"$s/hardware"
+run "$s" >/dev/null 2>&1 && bad "var.hardware=qtee booted with no backend installed" || ok "var.hardware=qtee with no backend installed refuses"
+
+# qtee required, its token exists but derive fails -> no derived-key fallback.
+s="$work/qtee-token-down"
+mkdir -p "$s"
+touch "$s/luks" "$s/hwkey" "$s/hwkey_stale_blob"
+echo qtee >"$s/hardware"
+echo qtee >"$s/hwkey_name"
+cp "$work/c8/token" "$s/token"
+run "$s" >/dev/null 2>&1 && bad "var.hardware=qtee opened on the derived key after the qtee slot failed" || ok "var.hardware=qtee refuses the derived fallback once its token exists"
+# The stale blob never derives, so the hardware open is never attempted: any
+# luksOpen in the log is the derived one.
+grep -q "^cryptsetup luksOpen" "$s/log" && bad "opened on the derived key: $(grep luksOpen "$s/log")" || ok "no derived-key open after the qtee slot failed"
+
+# auto on a qtee device that fails to derive still degrades to the derived key.
+s="$work/qtee-auto-degrade"
+mkdir -p "$s"
+touch "$s/luks" "$s/hwkey" "$s/hwkey_stale_blob"
+echo qtee >"$s/hwkey_name"
+cp "$work/c8/token" "$s/token"
+run "$s" || bad "qtee-auto-degrade script exit"
+grep -q "^VAR_UNLOCK_METHOD=argon2id$" "$s/posture" && ok "auto falls back to the derived key when the qtee slot fails" || bad "posture: $(cat "$s/posture" 2>/dev/null)"
 
 # --- LUKS2 metadata size (AVOCADO_VAR_LUKS2_METADATA_SIZE) ---
 cp "$script" "$work/sd/cryptsetup-var.sh"
