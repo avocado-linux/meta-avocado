@@ -24,7 +24,8 @@ fn=$(sed -n '/^    verity_slot_args() {/,/^    }/p' "$HOOK")
 [ -n "$fn" ] || { echo "FAIL: verity_slot_args not found in $HOOK"; exit 1; }
 eval "$fn"
 
-AVOCADO_BLS_SLOTS="a b"
+# Read by the eval'd verity_slot_args.
+export AVOCADO_BLS_SLOTS="a b"
 AVOCADO_ROOTFS_ROOTHASH=$(printf '%064d' 7)
 
 manifest="$WORK/with-hash.json"
@@ -38,8 +39,8 @@ a=$(verity_slot_args a)
 b=$(verity_slot_args b)
 want_a="root=/dev/mapper/root roothash=$AVOCADO_ROOTFS_ROOTHASH systemd.verity_root_data=/dev/disk/by-partlabel/system_a systemd.verity_root_hash=/dev/disk/by-partlabel/system_hash_a"
 want_b="root=/dev/mapper/root roothash=$AVOCADO_ROOTFS_ROOTHASH systemd.verity_root_data=/dev/disk/by-partlabel/system_b systemd.verity_root_hash=/dev/disk/by-partlabel/system_hash_b"
-[ "$a" = "$want_a" ] && pass "slot a gets system_a + system_hash_a" || fail "slot a: $a"
-[ "$b" = "$want_b" ] && pass "slot b gets system_b + system_hash_b" || fail "slot b: $b"
+if [ "$a" = "$want_a" ]; then pass "slot a gets system_a + system_hash_a"; else fail "slot a: $a"; fi
+if [ "$b" = "$want_b" ]; then pass "slot b gets system_b + system_hash_b"; else fail "slot b: $b"; fi
 
 manifest="$WORK/no-hash.json"
 echo '{"update": {"os_artifacts": {"rootfs": {"image_key": "rootfs", "slot_partitions": ["system_a", "system_b"]}}}}' >"$manifest"
