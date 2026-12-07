@@ -58,6 +58,13 @@ AVOCADO_VAR_PART_DEV = "/dev/disk/by-partlabel/avocado"
 # boards with a discrete TPM add tpm2 in their own conf once the TPM is
 # reachable from the initramfs. See docs/security-capabilities.md.
 AVOCADO_SECURITY_CAPABILITIES ?= "encrypted-var"
+# A 64 KiB LUKS2 metadata copy instead of cryptsetup's 16 KiB. The header size
+# is fixed when /var is first encrypted and no update can grow it, and the QTEE
+# hardware keyslot planned for these boards keeps a ~24 KiB blob in it - more
+# than the ~12 KiB JSON area of the default, which every keyslot and token
+# shares. Set from the first encrypted device on, so every one of them can
+# take that keyslot by OTA. Costs 96 KiB of the header's 32 MiB.
+AVOCADO_VAR_LUKS2_METADATA_SIZE = "64k"
 # Qualcomm's boot firmware measures nothing into a TPM (no EFI TCG2), so PCR 7
 # never moves and a PCR-7 policy cannot be built: a board with a TPM seals the
 # /var keyslot to the TPM alone. Verified boot is what keeps a foreign OS from
