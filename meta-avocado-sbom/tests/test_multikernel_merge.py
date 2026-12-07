@@ -78,9 +78,11 @@ class MergeListTests(unittest.TestCase):
         self.top = tempfile.mkdtemp(prefix="avocado-multikernel-test-")
         self.addCleanup(shutil.rmtree, self.top, ignore_errors=True)
         self.deploy = os.path.join(self.top, "tmp", "deploy")
+        self.sstate_manifests = os.path.join(self.top, "tmp", "sstate-control")
         self.alt_rpm = os.path.join(self.top, "tmp-%s" % MC, "deploy", "rpm")
         self.feed = os.path.join(self.deploy, "rpm")
         os.makedirs(self.feed)
+        os.makedirs(self.sstate_manifests)
 
     def rpm(self, rpm_dir, name, version, release="r0.1", arch=ARCH):
         path = os.path.join(rpm_dir, arch, "%s-%s-%s.%s.rpm" % (name, version, release, arch))
@@ -100,6 +102,7 @@ class MergeListTests(unittest.TestCase):
             % (MC, MC),
             'TOPDIR="%s"' % self.top,
             'DEPLOY_DIR="%s"' % self.deploy,
+            'SSTATE_MANIFESTS="%s"' % self.sstate_manifests,
             'CVE_CHECK_DIR="%s"' % cve_dir,
             'DEPLOY_DIR_SPDX=""',
             "do_multikernel_merge() {",
@@ -163,7 +166,10 @@ class MergeListTests(unittest.TestCase):
     def test_the_feed_scope_manifest_lists_what_the_merge_published(self):
         self.feed_trees()
         self.merge()
+        published = self.listed()
+        shutil.rmtree(self.alt_rpm)
         doc = self.feed_rpm_manifest()
+        self.assertEqual(self.listed(), published)
         self.assertEqual(sorted((p["name"], p["file"]) for p in doc["packages"]), [
             ("base-files", "%s/base-files-3.0.14-r0.1.%s.rpm" % (ARCH, ARCH)),
             ("kernel-%s" % L4T,
@@ -173,8 +179,7 @@ class MergeListTests(unittest.TestCase):
         ])
 
     def test_a_feed_package_without_its_rpm_fails_naming_its_recipe(self):
-        # pkgdata at a release whose RPM was never written: a report run that
-        # rebuilt the recipe's packaging without do_package_write_rpm.
+        # A completed feed must hold the release named by pkgdata.
         self.feed_trees()
         self.rpm(self.feed, "avocado-img-bootfiles", "2024.1", "r0.1")
         self.pkgdata("tmp", "avocado-img-bootfiles", {"avocado-img-bootfiles": ("2024.1", "r0.2")})
@@ -185,7 +190,6 @@ class MergeListTests(unittest.TestCase):
         self.assertIn("pkgdata names a release of 1 package(s) whose RPM is not under %s"
                       % self.feed, str(caught.exception))
         self.assertIn("Recipes: avocado-img-bootfiles.", str(caught.exception))
-        self.assertIn("AVOCADO_FEED_REPACKAGE", str(caught.exception))
         # The report this run wrote describes another build than the feed's,
         # so it goes too.
         self.assertFalse(os.path.exists(report))
@@ -200,9 +204,24 @@ class MergeListTests(unittest.TestCase):
 
     def test_the_feed_scope_manifest_needs_the_merge_list(self):
         self.feed_trees()
+        report = self.report_file(write=True)
         with self.assertRaises(Fatal) as caught:
             self.feed_rpm_manifest()
-        self.assertIn("no list of the RPMs its merge published", str(caught.exception))
+        self.assertIn("has no usable list of the RPMs its merge published", str(caught.exception))
+        self.assertFalse(os.path.exists(report))
+
+    def test_the_feed_scope_manifest_rejects_an_empty_or_unreadable_list(self):
+        self.feed_trees()
+        self.merge()
+        path = rpms.merged_rpms_path(self.deploy, MC)
+        for content in (b"", b"\xff\n"):
+            with self.subTest(content=content):
+                report = self.report_file(write=True)
+                with open(path, "wb") as f:
+                    f.write(content)
+                with self.assertRaisesRegex(Fatal, "has no usable list of the RPMs"):
+                    self.feed_rpm_manifest()
+                self.assertFalse(os.path.exists(report))
 
     def build_alt_tree(self):
         self.rpm(self.alt_rpm, "kernel-%s" % L4T, "5.15.199+git0+abc")
@@ -266,6 +285,50 @@ class MergeListTests(unittest.TestCase):
         # Same name-version-release, new bytes: a rebuild without a PR bump.
         with open(os.path.join(self.alt_rpm, self.KERNEL_REL), "wb") as f:
             f.write(rpm_bytes("kernel-%s" % L4T, "5.15.199+git0+abc", "r0.1", ARCH, epoch=1))
+
+    def default_manifest(self):
+        # A different default recipe can own this RPM path.
+        path = os.path.join(self.sstate_manifests, "manifest-armv8a-linux-yocto.package_write_rpm")
+        with open(path, "w") as f:
+            f.write(os.path.join(self.feed, self.KERNEL_REL) + "\n")
+
+    def adopting_marker(self):
+        return os.path.join(self.deploy, "avocado-multikernel", "%s-adopting" % MC)
+
+    def test_an_interrupted_first_merge_resumes_adopting(self):
+        self.build_alt_tree()
+        self.record(MC, "rpm/%s/earlier.rpm" % ARCH)
+        with open(self.adopting_marker(), "w"):
+            pass
+        self.rpm(self.feed, "kernel-%s" % L4T, "5.15.199+git0+abc")
+        self.rewrite_alt_kernel()
+        self.merge()
+        self.assertEqual(rpms.read_rpm_header(os.path.join(self.feed, self.KERNEL_REL))["epoch"], 1)
+        self.assertIn("rpm/%s" % self.KERNEL_REL, self.recorded())
+        self.assertFalse(os.path.exists(self.adopting_marker()))
+
+    def test_a_failed_first_merge_keeps_adopting_and_preserves_a_default_rpm(self):
+        self.build_alt_tree()
+        self.rpm(self.feed, "kernel-%s" % L4T, "5.15.199+git0+abc")
+        self.default_manifest()
+        self.rewrite_alt_kernel()
+        result = self.merge(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("have the same name-version-release but differ", result.stderr)
+        self.assertTrue(os.path.exists(self.adopting_marker()))
+        self.assertNotIn("rpm/%s" % self.KERNEL_REL, self.recorded())
+        self.assertIsNone(rpms.read_rpm_header(os.path.join(self.feed, self.KERNEL_REL))["epoch"])
+        with self.assertRaises(OSError):
+            self.listed()
+
+    def test_a_recorded_rpm_the_default_build_now_owns_is_not_refreshed(self):
+        self.build_alt_tree()
+        self.merge()
+        self.default_manifest()
+        self.rewrite_alt_kernel()
+        result = self.merge(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("have the same name-version-release but differ", result.stderr)
 
     def test_a_rebuilt_rpm_the_merge_copied_is_refreshed(self):
         self.build_alt_tree()
@@ -421,6 +484,19 @@ class MergeListTests(unittest.TestCase):
         result = self.merge(check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("could not derive a kernel version", result.stderr)
+        with self.assertRaises(OSError):
+            self.listed()
+
+    def test_a_failed_rpm_directory_walk_leaves_no_list(self):
+        self.build_alt_tree()
+        self.merge()
+        unreadable = os.path.join(self.alt_rpm, ARCH, "unreadable")
+        os.mkdir(unreadable)
+        os.chmod(unreadable, 0)
+        self.addCleanup(os.chmod, unreadable, 0o755)
+        result = self.merge(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Permission denied", result.stderr)
         with self.assertRaises(OSError):
             self.listed()
 

@@ -3,21 +3,12 @@ LICENSE = "Apache-2.0"
 
 PV = "${DISTRO_VERSION}"
 # Compiles nothing: do_compile writes the repo map in python, the multi-kernel
-# merge copies files, and every other task is noexec. Without the default cross
-# toolchain and libc, a task that waits for do_multikernel_merge (the feed-scope
-# report's) has no toolchain staged into its sysroot.
+# merge copies files, and every other task is noexec.
 INHIBIT_DEFAULT_DEPS = "1"
 
 inherit avocado-repo-map avocado-multikernel
-# Ships no package, and its build SPDX task would follow do_compile through the
-# whole feed (a feed-scope report asks for every recipe's in this graph).
+# Ships no package, and its build SPDX task would follow the whole feed.
 inherit avocado-nospdx
-
-# Ensure compile task runs after dependencies
-do_compile[depends] += "avocado-core:do_build"
-do_compile[depends] += "avocado-stone:do_build"
-do_compile[depends] += "avocado-pkg-extra:do_build"
-do_compile[depends] += "avocado-pkg-sdk-all:do_build"
 
 # Both shipped images reach this build only through avocado-stone, which asks
 # for do_image_complete (avocado-stone.bb:40-41). That is enough to produce each
@@ -34,8 +25,36 @@ do_compile[depends] += "avocado-pkg-sdk-all:do_build"
 # Asking for do_build rather than for the SPDX tasks by name keeps this correct
 # when SPDX is off: do_build is an aggregator, so a build without the class
 # inherited gains nothing, and one with it gains exactly the two tasks.
-do_compile[depends] += "avocado-image-rootfs:do_build"
-do_compile[depends] += "avocado-image-initramfs:do_build"
+AVOCADO_DISTRO_FEED_TASKS = "avocado-core:do_build avocado-stone:do_build \
+    avocado-pkg-extra:do_build avocado-pkg-sdk-all:do_build \
+    avocado-image-rootfs:do_build avocado-image-initramfs:do_build"
+do_compile[depends] += "${AVOCADO_DISTRO_FEED_TASKS}"
+# Default RPM ownership must be settled before the merge can adopt old copies.
+do_multikernel_merge[depends] += "${AVOCADO_DISTRO_FEED_TASKS}"
+
+AVOCADO_FEED_SBOM_TARGETS ?= "avocado-distro"
+
+python () {
+    targets = (d.getVar("AVOCADO_FEED_SBOM_TARGETS") or "").split()
+    if not targets:
+        return
+
+    # Read the default feed targets without recursing through our merge.
+    deps = []
+    for target in targets:
+        if target == d.getVar("PN"):
+            deps.extend(d.getVar("AVOCADO_DISTRO_FEED_TASKS").split())
+        else:
+            deps.append("%s:do_build" % target)
+    bb.build.addtask("do_feed_targets", None, None, d)
+    d.setVarFlag("do_feed_targets", "noexec", "1")
+    d.setVarFlag("do_feed_targets", "depends", " ".join(deps))
+    d.setVarFlag("do_feed_targets", "recrdeptask", "do_package_write_rpm")
+    # Direct dependencies restore SPDX documents even when their referrers
+    # come from sstate. Scarthgap's SPDX tasks can run target packaging.
+    d.setVarFlag("do_compile", "recideptask", "do_feed_targets")
+    d.appendVarFlag("do_compile", "recrdeptask", " do_create_spdx do_create_package_spdx")
+}
 
 # Skip other tasks
 do_configure[noexec] = "1"

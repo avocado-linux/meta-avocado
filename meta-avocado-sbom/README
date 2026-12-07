@@ -285,44 +285,19 @@ then run the report:
   kas build kas/machine/<machine>.yml:kas/feature/sbom.yml:kas/feature/cve-check.yml:kas/feature/cve-check-feed.yml \
       --target avocado-cve-report
 
-The report run does not build the feed. On a tree where the feed build has not
-run, or has not run since the metadata changed, it can still build some recipes
-(the SPDX tasks follow each recipe's packaging), but do_rpm_manifest then finds
-RPMs missing and fails, and at feed scope it removes the report with it.
+The report reads SPDX, pkgdata and RPMs from the completed feed build. Run
+avocado-cve-report separately after avocado-distro finishes. A missing RPM
+for the release in pkgdata fails do_rpm_manifest and removes the CVE report.
 
 The fragment is kas/feature/cve-check-feed.yml. It sets AVOCADO_CVE_SCOPE =
 "feed" and takes the image scan class that kas/feature/cve-check.yml adds back
 off avocado-image-rootfs: the feed document holds every package that image
-installs, so the image scan would be work whose result nothing reads. Run
-bitbake avocado-cve-report as its own invocation
-after the feed build has finished, not in the same command as the feed target:
-do_feed_sbom does not wait for the feed's packages, so run together it could
-assemble the document while packages are still being written. It does wait for
-the SPDX tasks whose documents the feed document can link to: a recipe's build
-links to those of its build dependencies, recursively, and OE-Core's sstate
-restores a dependency's SPDX documents only for a task that actually runs, so
-in a tree restored from sstate a recipe whose own documents came from sstate
-links to documents nothing wrote. do_feed_sbom asks for the SPDX tasks of every
-recipe the feed's meta-targets, AVOCADO_FEED_SBOM_TARGETS (avocado-distro),
-build or package, the runtime dependencies of what they install included,
-through recrdeptask, as OE-Core's image SBOM task does for an image. bitbake
-reads a task graph as it stands before recursion, so their graph is followed
-through each recipe's packaging, as an image's do_rootfs follows it: the SPDX
-tasks' own recursion stops at a recipe without them, such as an
-avocado-nospdx packagegroup, and at a tool a recipe's packaging runs.
-avocado-distro and avocado-stone ship no package and inherit
-avocado-nospdx: their build SPDX task would follow their do_compile through the
-whole feed and its images. It never schedules the meta-targets' own tasks: their graph is read for
-its recipes (recideptask) and nothing else, so the report run restores or runs
-the SPDX tasks whose documents the tree lacks, and the scan's sysroot holds the
-scanner and its databases, not the targets'. One deploy runs as well:
-avocado-stone's do_deploy is nostamp, so it runs in every report run, as in
-every feed build, and so do the tasks waiting on its output: avocado-img-bootfiles'
-build and SPDX tasks, the package SPDX tasks of avocado-runtime and
-packagegroup-avocado-extra, which install it, and empty tasks of avocado-core and
-avocado-runtime. Hash equivalence restores avocado-img-bootfiles' tasks once the
-deploy's output matches the last run's.
-It runs do_feed_sbom and then the scan. Three files come out in AVOCADO_FEED_SBOM_DIR, which defaults to
+installs. During the feed build, avocado-distro asks directly for the SPDX
+tasks of recipes in its feed targets' build and runtime dependency graphs.
+Direct dependencies keep the documents available even when the build restores
+them from sstate. The report assembles the saved documents in do_feed_sbom
+and runs the scanner in do_feed_scan. Three files come out in
+AVOCADO_FEED_SBOM_DIR, which defaults to
 the directory of the CVE report and the RPM manifest
 (${DEPLOY_DIR}/avocado-cve, that is tmp/deploy/avocado-cve), named by
 MACHINE_SHORT_NAME, the MACHINE without its avocado- prefix (raspberrypi5 for
@@ -448,10 +423,9 @@ Variables
                                and Feed scope
   AVOCADO_FEED_SBOM_MAX_MISSING  ceiling of recipes without an SPDX document
                                before do_feed_sbom fails, default 33
-  AVOCADO_FEED_SBOM_TARGETS    the meta-targets that build the feed, default
-                               avocado-distro; do_feed_sbom waits for the SPDX
-                               tasks of every recipe in their graph, not for
-                               the targets themselves
+  AVOCADO_FEED_SBOM_TARGETS    the targets avocado-distro reads to prepare
+                               SPDX documents at build time, default
+                               avocado-distro (its constituent feed targets)
   AVOCADO_FEED_SBOM_DIR        where the feed document, manifest and coverage
                                record go, default the CVE report directory; never
                                the image deploy directory
@@ -794,12 +768,10 @@ reason. It writes the RPMs it published to
 ${DEPLOY_DIR}/avocado-multikernel/<mc>-rpms.txt, and the RPM manifest lists an
 alternate package only if its RPM is on that list, read from
 ${DEPLOY_DIR_RPM}, the copy the feed serves. Where the feed already holds an
-RPM's path the merge lists it only if the two files are the same, and fails
-when they differ: the feed would serve one build's RPM for the other's. A
-missing list, or a listed file that is not there, fails the task. At feed scope on a multi-kernel machine
-do_feed_sbom, the first feed task, depends on the merge, which is nostamp, so
-the list is this build's, and an alternate kernel the merge's dependencies
-rebuild is complete before the document, the scan or the report read it. The report still names every package of the declared recipes, so it
+RPM's path the merge can refresh its own copy and fails on a conflicting RPM
+owned by another build. The feed build saves the list after a successful
+merge. A missing or unreadable list fails the report. The report still names
+every package of the declared recipes, so it
 may name a package the manifest does not list, as it does a package with no
 RPM.
 
