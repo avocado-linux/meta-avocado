@@ -5,6 +5,14 @@ import glob
 import hashlib
 import json
 import os
+from collections import Counter
+
+PACKAGE_COVERAGE_COUNTERS = (
+    "no_identifier_packages",
+    "no_cve_record_packages",
+    "zero_unpatched_packages",
+    "unscanned_packages",
+)
 
 class Stats(dict):
     _NAMES = (
@@ -32,7 +40,7 @@ class Stats(dict):
         # Not in the report: version 1 anchor builds whose PV neither the
         # anchor nor the rescan named, left at their lowest version key.
         "anchor_versions_guessed",
-    )
+    ) + PACKAGE_COVERAGE_COUNTERS
 
     def __init__(self):
         super().__init__((name, 0) for name in self._NAMES)
@@ -359,6 +367,8 @@ class Coverage:
                a non-empty "issue" list
     assessed   of those, the ones where some such entry carried an issue with
                a status this report knows
+    identified builds with a CPE or product in a usable entry
+    unpatched  builds with a merged Unpatched issue before status filtering
     versions   build id -> the versions of this build those entries name
     """
 
@@ -366,6 +376,8 @@ class Coverage:
         self.seen = set()
         self.matched = set()
         self.assessed = set()
+        self.identified = set()
+        self.unpatched = set()
         self.versions = {}
 
     @property
@@ -468,7 +480,8 @@ def _entry_products(entry):
     if not isinstance(products, list):
         return set()
     return {p["product"] for p in products
-            if isinstance(p, dict) and isinstance(p.get("product"), str)}
+            if isinstance(p, dict) and isinstance(p.get("product"), str)
+            and p["product"].strip()}
 
 def read_cve_data(manifests, builds, stats, status="Unpatched", summary=True,
                   compiled_sources=None):
@@ -558,7 +571,13 @@ def read_cve_data(manifests, builds, stats, status="Unpatched", summary=True,
             if raw_issues:
                 coverage.matched.add(name)
 
-            trusted = trusts_compiled_sources(name, _entry_products(entry), compiled_sources)
+            products = _entry_products(entry)
+            cpes = entry.get("cpes")
+            if products or (isinstance(cpes, list) and any(
+                isinstance(cpe, str) and cpe.strip() for cpe in cpes
+            )):
+                coverage.identified.add(name)
+            trusted = trusts_compiled_sources(name, products, compiled_sources)
             issues = []
             for issue in raw_issues:
                 issue_status = issue.get("status")
@@ -602,6 +621,8 @@ def read_cve_data(manifests, builds, stats, status="Unpatched", summary=True,
                     record["cves"][n] = item
 
     for name in list(records):
+        if any(cve["status"] == "Unpatched" for cve in records[name]["cves"]):
+            coverage.unpatched.add(name)
         records[name]["cves"] = _settle(records[name]["cves"], status, stats)
         if not records[name]["cves"]:
             del records[name]
@@ -1001,6 +1022,10 @@ def _assemble(manifests, builds, packages, stats, machine, status, summary,
     # or only issues of an unknown status. A build the feed document left out
     # has no entry of its own, and says why.
     out = {}
+    package_counts = Counter(
+        entry["build"] for by_version in packages.values() for entry in by_version.values()
+    )
+    no_record = coverage.no_record
     for bid in sorted(builds):
         build = builds[bid]
         record = {"recipe": build["recipe"], "mc": build["mc"],
@@ -1018,10 +1043,24 @@ def _assemble(manifests, builds, packages, stats, machine, status, summary,
         elif bid in coverage.assessed:
             record["coverage"] = COVERAGE_SCANNED
             record["cves"] = []
-        elif bid in coverage.no_record:
+        elif bid in no_record:
             record["coverage"] = COVERAGE_NO_RECORD
         else:
             record["coverage"] = COVERAGE_UNSCANNED
+
+        counts = dict.fromkeys(PACKAGE_COVERAGE_COUNTERS, 0)
+        count = package_counts[bid]
+        if record["coverage"] == COVERAGE_UNSCANNED:
+            counts["unscanned_packages"] = count
+        elif record["coverage"] == COVERAGE_NO_RECORD:
+            key = ("no_cve_record_packages" if bid in coverage.identified
+                   else "no_identifier_packages")
+            counts[key] = count
+        elif bid not in coverage.unpatched:
+            counts["zero_unpatched_packages"] = count
+        record["coverage_counts"] = counts
+        for key, value in counts.items():
+            stats[key] += value
         out[bid] = record
 
     for record in out.values():
@@ -1085,7 +1124,7 @@ def _assemble(manifests, builds, packages, stats, machine, status, summary,
             "patched_cves",
             "unknown_status_cves",
             "unverified_compiled_source_cves",
-        )},
+        ) + PACKAGE_COVERAGE_COUNTERS},
         "builds": out,
         "packages": package_builds,
     }
