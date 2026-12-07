@@ -789,6 +789,15 @@ class SchemaTests(unittest.TestCase):
         for doc in self.reports():
             jsonschema.validate(round_trip(doc, self.root), self.schema)
 
+    def test_coverage_counts_are_optional(self):
+        import jsonschema
+        doc = round_trip(next(self.reports()), self.root)
+        for key in report.PACKAGE_COVERAGE_COUNTERS:
+            del doc["counts"][key]
+        for build in doc["builds"].values():
+            del build["coverage_counts"]
+        jsonschema.validate(doc, self.schema)
+
     def test_the_schema_refuses_what_the_consumer_refuses(self):
         import jsonschema
         doc = round_trip(next(self.reports()), self.root)
@@ -805,6 +814,8 @@ class SchemaTests(unittest.TestCase):
             lambda d: d["packages"]["kernel"][0].pop("build"),
             lambda d: d.update(summary="yes"),
             lambda d: d["counts"].update(builds=-1),
+            lambda d: d["counts"].update(unscanned_packages=-1),
+            lambda d: d["builds"][OOT]["coverage_counts"].update(no_identifier_packages=-1),
             lambda d: d["builds"][OOT].pop("version_keys"),
         ]
         for n, mutate in enumerate(cases):

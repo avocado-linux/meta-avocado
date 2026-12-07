@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -36,6 +37,80 @@ def builds_of(doc):
     return {bid: dict(recipe=b["recipe"], mc=b["mc"], keys=set(b["version_keys"]),
                       version=b["version"], packaged=True)
             for bid, b in doc["builds"].items() if b["packaged"]}
+
+
+class PackageCoverageTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        self.tree = rt.Tree(root)
+
+    def test_counts_package_builds_by_usable_scan_evidence(self):
+        t = self.tree
+        t.pkg("no-id", "no-id", "1")
+        t.pkg("shared", "product-only", "1")
+        t.pkg("shared", "cpe-only", "2", mc="alt")
+        t.pkg("patched", "patched", "1")
+        t.pkg("patched-dev", "patched", "1")
+        t.pkg("affected", "affected", "1")
+        t.pkg("missing", "missing", "1")
+        t.pkg("stale", "stale", "1")
+        t.pkg("unknown", "unknown", "1")
+        t.pkg("excluded", "excluded", "1", mc="alt")
+        cpe = "cpe:2.3:a:example:demo:1:*:*:*:*:*:*:*"
+        scan = t.manifest("coverage", {"package": [
+            dict(rt.entry("no-id", "1"), products=[], cpes=[]),
+            dict(rt.entry("no-id", "0"), cpes=[cpe]),
+            rt.entry("product-only", "1"),
+            dict(rt.entry("product-only", "1"),
+                 products=[{"product": "demo", "cvesInRecord": "No"}]),
+            dict(rt.entry("alt:cpe-only", "2"), cpes=[cpe]),
+            rt.entry("patched", "1", rt.issue("CVE-2026-1", "Patched")),
+            rt.entry("affected", "1", rt.issue("CVE-2026-2", "Patched")),
+            rt.entry("affected", "1", rt.issue("CVE-2026-2")),
+            dict(rt.entry("stale", "0"), cpes=[cpe]),
+            rt.entry("unknown", "1", rt.issue("CVE-2026-3", "unknown")),
+            rt.entry("alt:excluded", "1", rt.issue("CVE-2026-4", "Patched")),
+            dict(rt.entry("native", "1"), cpes=[cpe]),
+        ]})
+
+        totals = {
+            "no_identifier_packages": 1,
+            "no_cve_record_packages": 2,
+            "zero_unpatched_packages": 2,
+            "unscanned_packages": 4,
+        }
+        empty = dict.fromkeys(totals, 0)
+        expected = {
+            "no-id": dict(empty, no_identifier_packages=1),
+            "product-only": dict(empty, no_cve_record_packages=1),
+            "alt:cpe-only": dict(empty, no_cve_record_packages=1),
+            "patched": dict(empty, zero_unpatched_packages=2),
+            "affected": empty,
+            "missing": dict(empty, unscanned_packages=1),
+            "stale": dict(empty, unscanned_packages=1),
+            "unknown": dict(empty, unscanned_packages=1),
+            "alt:excluded": dict(empty, unscanned_packages=1),
+            "native": empty,
+        }
+        for status in report.REPORT_STATUSES:
+            with self.subTest(status=status):
+                doc, _ = build_report([scan], t.dirs, status=status, alt_trees=t.alt_trees,
+                                      not_covered={"alt:excluded": "no-document"})
+                self.assertEqual({key: doc["counts"][key] for key in totals}, totals)
+                self.assertEqual({bid: build["coverage_counts"]
+                                  for bid, build in doc["builds"].items()}, expected)
+
+    def test_openssl_canary_keeps_known_cve(self):
+        t = self.tree
+        t.pkg("libssl1.0.0", "openssl", "1.0.1f")
+        fixture = Path(HERE) / "fixtures" / "openssl-1.0.1f.sbom-cve-check.yocto.json"
+        doc, _ = build_report([fixture], t.dirs, status="All")
+        self.assertEqual(doc["packages"]["libssl1.0.0"],
+                         [{"version": "1.0.1f-r0", "build": "openssl"}])
+        self.assertEqual(doc["builds"]["openssl"]["cves"], [
+            {"id": "CVE-2014-0160", "status": "Unpatched"},
+        ])
 
 
 class VersionKeysTests(unittest.TestCase):
