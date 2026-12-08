@@ -597,6 +597,22 @@ entries matched CVEs at a status this report knows. At a single status a build
 whose CVEs all have other statuses is scanned with none listed, which reads as
 clean at that status.
 
+Each build's coverage_counts counts the package builds assigned to it in
+"packages". The report's "counts" sums the same fields across builds:
+
+  no_identifier_packages  scanner entries with no CPE or product and no CVE
+                           record
+  no_cve_record_packages  scanner entries with a CPE or product but no CVE
+                           record exported
+  zero_unpatched_packages known CVE records but no merged Unpatched issue,
+                           counted before filtering to the report's status
+  unscanned_packages      builds excluded from the scan or with no usable
+                           result
+
+These counters use the scanner export. An identifier in that export does not
+prove a database match, and records the scanner filtered out are unavailable.
+Package builds with an Unpatched issue contribute to none of the four counters.
+
 "packages" maps each package name to its package builds, one per version, each
 naming the build that produced it:
 

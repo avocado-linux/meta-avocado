@@ -1,3 +1,5 @@
+CVE_PRODUCT = "treasuredata:fluent_bit fluent:fluent_bit"
+
 # The journald input plugin backs the persistent /var/log/journal rolling
 # window, so it has to be present in every build that ships fluentbit, not
 # present by luck. Upstream leaves FLB_IN_SYSTEMD unset and lets cmake auto-
