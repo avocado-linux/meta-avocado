@@ -5,7 +5,7 @@ inherit cargo cargo-update-recipe-crates pkgconfig
 DEPENDS += "zstd"
 
 SRCBRANCH = "main"
-SRCREV = "0f25a8cc12e65d0c96f9ce8a72edb821c3305c0d"
+SRCREV = "3e7c047413f47635011aa8a0ff81c2366d475c41"
 SRC_URI = "git://git@github.com/avocado-linux/stone.git;protocol=https;nobranch=1;branch=${SRCBRANCH}"
 
 require ${BPN}-crates.inc
