@@ -40,6 +40,27 @@ echo "Data dir: $AVOCADO_STONE_DATA_DIR"
 echo "Build dir: $AVOCADO_STONE_BUILD_DIR"
 echo "SDK prefix: ${AVOCADO_SDK_PREFIX:-<not set>}"
 
+# The erase flags are boolean manifest fields: the Desktop sends `true` or
+# `false` for every one, a command line usually passes `1`. 1 or true (any
+# case) turns a flag on; unset, empty, 0 or false (any case) leaves it off.
+# Anything else stops the run here, before any work or board contact, so a
+# typo cannot quietly skip an erase. Same rule as the wrynose engine.
+erase_flag() {
+  local name="$1"
+  local raw="${!name-}"
+  case "${raw,,}" in
+    1 | true) echo 1 ;;
+    "" | 0 | false) echo 0 ;;
+    *)
+      echo "ERROR: $name must be 1, true, 0, false or unset (true and false in any case), not '$raw'." >&2
+      return 1
+      ;;
+  esac
+}
+erase_nvme=$(erase_flag ERASE_NVME)
+erase_emmc=$(erase_flag ERASE_EMMC)
+erase_only=$(erase_flag ERASE_ONLY)
+
 # SDK tegraflash tools location (used as fallback if tools tarball not in manifest)
 TEGRAFLASH_TOOLS=""
 if [ -n "${AVOCADO_SDK_PREFIX:-}" ]; then
@@ -705,9 +726,9 @@ else
 fi
 
 # Composable env var flags (override defaults from profile)
-[ "${ERASE_NVME:-0}" = "1" ] && flash_args="$flash_args --erase-nvme"
-[ "${ERASE_EMMC:-0}" = "1" ] && flash_args="$flash_args --erase-emmc"
-[ "${ERASE_ONLY:-0}" = "1" ] && flash_args="$flash_args --erase-only"
+[ "$erase_nvme" = "1" ] && flash_args="$flash_args --erase-nvme"
+[ "$erase_emmc" = "1" ] && flash_args="$flash_args --erase-emmc"
+[ "$erase_only" = "1" ] && flash_args="$flash_args --erase-only"
 
 # Deduplicate --erase-nvme if profile already added it
 flash_args=$(echo "$flash_args" | tr ' ' '\n' | sort -u | tr '\n' ' ')
