@@ -447,6 +447,59 @@ Pin `kernel.version = "<version>.*"` in `avocado.yaml`, run
 up the matching `packagegroup-avocado-{rootfs,initramfs}-modules-<version>`
 package.
 
+### Narrowing avocado-distro to chosen recipes
+
+A full `avocado-distro` build compiles the whole default image set before it
+writes `avocado-repo.map` and runs the multi-kernel merge. When you only need a
+few packages in the local feed, for example the kernel and its modules, or a
+recipe the builder cannot compile in full, narrow the build with two variables.
+Both are supported settings, defined in the layer and meant to be overridden
+from a kas file or `local.conf`:
+
+| Variable | Default | What it controls |
+|---|---|---|
+| `AVOCADO_DISTRO_FEED_TASKS` | `avocado-core:do_build avocado-stone:do_build avocado-pkg-extra:do_build avocado-pkg-sdk-all:do_build` (`avocado-distro.bb`) | The default multiconfig's meta-targets that `do_compile` and `do_multikernel_merge` wait for. An empty value builds none of them. |
+| `AVOCADO_MULTIKERNEL_MC_RECIPES` | every `<mc>:<recipe>` pair of the machine's `feature/multi-kernel-*.yml` | The alternate-multiconfig recipes that are built through `mcdepends` and merged. List only the pairs you want. |
+
+Set them for `avocado-distro` only, so no other recipe sees the change:
+
+```yaml
+header:
+  version: 16
+
+local_conf_header:
+  narrow-distro: |
+    AVOCADO_DISTRO_FEED_TASKS:pn-avocado-distro = ""
+    AVOCADO_MULTIKERNEL_MC_RECIPES:pn-avocado-distro = "jetson-l4t:linux-noble-nvidia-tegra jetson-l4t:nvidia-kernel-oot"
+```
+
+Pass it next to the machine file (`kas build kas/machine/<machine>.yml:kas/narrow.yml`).
+
+What stays the same under a narrowed value:
+
+- `do_compile` still calls `do_create_repo_map`, and `do_multikernel_merge`
+  still copies the named recipes' RPMs into `tmp/deploy/rpm`. A leaf build of the
+  alternate recipe alone does **not** do either: its RPMs stay in
+  `tmp-<mc>/deploy/rpm` and no `avocado-repo.map` is written, so tools that read
+  the map (such as `bakar feed refresh --from`) cannot use it.
+- The map is written from what is in `tmp/deploy/rpm` after the merge, so it
+  lists only the arches present. It is not complete for the whole distro.
+
+Constraints:
+
+- Keep `AVOCADO_MULTIKERNEL_MC_RECIPES` to whole `<mc>:<recipe>` pairs. An entry
+  without a recipe is skipped with a warning.
+- When `avocado-cve-report` builds the feed SBOM, `AVOCADO_FEED_SBOM_TARGETS` (in
+  `meta-avocado-sbom`) names the same meta-targets as `AVOCADO_DISTRO_FEED_TASKS`
+  and must be narrowed with it, or the report asks for tasks the build no longer
+  runs.
+
+The wiring is pinned by `meta-avocado/tests/test_distro_narrowing.py`; the merge
+of a narrowed list by `meta-avocado-sbom/tests/test_multikernel_merge.py`.
+Narrowing `AVOCADO_DISTRO_FEED_TASKS` to empty has been run end to end on a
+Jetson Thor build; narrowing `AVOCADO_MULTIKERNEL_MC_RECIPES` as well has only
+the unit tests above behind it.
+
 ---
 
 ## 11. Reference: Existing Multi-Kernel Families

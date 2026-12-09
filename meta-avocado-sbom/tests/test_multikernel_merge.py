@@ -120,7 +120,7 @@ class MergeListTests(unittest.TestCase):
             f.write("%s/%s/\n" % (self.feed, ARCH))
             f.writelines(os.path.join(self.feed, rel) + "\n" for rel in rels)
 
-    def merge(self, check=True):
+    def merge(self, check=True, mc_recipes=MC_RECIPES):
         # bitbake substitutes these datastore variables; plain shell variables
         # of the same names stand in for them.
         script = "\n".join([
@@ -128,7 +128,7 @@ class MergeListTests(unittest.TestCase):
             "bbnote() { :; }",
             "bbwarn() { echo \"WARNING: $*\" >&2; }",
             "bbfatal() { echo \"ERROR: $*\" >&2; exit 1; }",
-            'AVOCADO_MULTIKERNEL_MC_RECIPES="%s"' % MC_RECIPES,
+            'AVOCADO_MULTIKERNEL_MC_RECIPES="%s"' % mc_recipes,
             'TOPDIR="%s"' % self.top,
             'DEPLOY_DIR="%s"' % self.deploy,
             'SSTATE_MANIFESTS="%s"' % os.path.join(self.top, "tmp", "sstate-control"),
@@ -212,6 +212,29 @@ class MergeListTests(unittest.TestCase):
         on_disk = {os.path.relpath(os.path.join(root, f), self.feed)
                    for root, _dirs, files in os.walk(self.feed) for f in files}
         self.assertLessEqual(self.listed(), on_disk)
+
+    def test_a_narrowed_recipe_list_merges_only_the_named_recipes(self):
+        # AVOCADO_MULTIKERNEL_MC_RECIPES narrowed to the kernel alone, as a feed-only
+        # build of that kernel would set it: the other recipe's RPMs stay out of
+        # the feed and the published list names only the kernel's.
+        self.build_trees()
+        os.remove(os.path.join(
+            self.feed, ARCH, "%s-36.5.2-r0.3.%s.rpm" % (OOT, ARCH)))
+        self.merge(mc_recipes="%s:%s" % (MC, KERNEL))
+        kernel_rpm = "%s/kernel-%s-5.15.199+git0+abc-r0.1.%s.rpm" % (ARCH, L4T, ARCH)
+        oot_module = "%s/nv-kernel-module-nvidia-%s-36.5.2-r0.3.%s.rpm" % (ARCH, L4T, ARCH)
+        self.assertEqual(self.listed(), {kernel_rpm})
+        self.assertTrue(os.path.exists(os.path.join(self.feed, kernel_rpm)))
+        self.assertFalse(os.path.exists(os.path.join(self.feed, oot_module)))
+
+    def test_a_merge_with_no_recipes_copies_nothing_and_succeeds(self):
+        self.build_trees()
+        before = {os.path.relpath(os.path.join(root, f), self.feed)
+                  for root, _dirs, files in os.walk(self.feed) for f in files}
+        self.merge(mc_recipes="")
+        after = {os.path.relpath(os.path.join(root, f), self.feed)
+                 for root, _dirs, files in os.walk(self.feed) for f in files}
+        self.assertEqual(after, before)
 
     def test_a_second_merge_lists_the_same(self):
         self.build_trees()
