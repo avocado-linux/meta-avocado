@@ -180,7 +180,7 @@ if run_hook "$work/s1" "$work/stone.json" "$work/f1.json" >/dev/null 2>"$work/e1
 
   merged="$work/$dtb_rel"
   [[ -f "$merged" ]] || merged="$work/s1/$(basename "$dtb_rel")"
-  if [[ -f "$merged" ]] && dtc -I dtb -O dts "$merged" 2>/dev/null | grep -q 'alpha = "present"'; then
+  if [[ -f "$merged" ]] && grep -q 'alpha = "present"' < <(dtc -I dtb -O dts "$merged" 2>/dev/null); then
     ok "the overlay is actually merged into the published DTB"
   else
     bad "published DTB does not carry the overlay property (unmerged base?)"
@@ -260,7 +260,7 @@ if run_hook "$work/s4a" "$work/stone.json" "$work/f4a.json" >/dev/null 2>"$work/
   else
     bad "wrong name published (a kernel_ prefix here is deleted by the signer): $picked"
   fi
-  if dtc -I dtb -O dts "$work/s4a/tegra234-test-0005.dtb" 2>/dev/null | grep -q 'alpha = "present"'; then
+  if grep -q 'alpha = "present"' < <(dtc -I dtb -O dts "$work/s4a/tegra234-test-0005.dtb" 2>/dev/null); then
     ok "the overlay was merged into that SKU's tree"
   else
     bad "the selected tree carries no overlay"
@@ -423,7 +423,7 @@ make_staging "$work/s10" alpha
 if run_hook_rt "$work/s10" "$work/f10.json" AVOCADO_PREFIX="$prefix" RUNTIME_NAME=rt \
   >/dev/null 2>"$work/e10"; then
   if [[ "$(jq -r '.storage_devices.rootdisk.images.dtb' "$work/f10.json")" == "tegra234-test-0005.dtb" ]] \
-    && dtc -I dtb -O dts "$work/s10/tegra234-test-0005.dtb" 2>/dev/null | grep -q 'alpha = "present"'; then
+    && grep -q 'alpha = "present"' < <(dtc -I dtb -O dts "$work/s10/tegra234-test-0005.dtb" 2>/dev/null); then
     ok "the base DTB is read from \$AVOCADO_PREFIX/runtimes/\$RUNTIME_NAME and merged"
   else
     bad "runtime-dir resolution published the wrong tree: $(jq -c . "$work/f10.json")"
@@ -516,7 +516,7 @@ rm -f "$carrier/carrier.env"
 cp "$bsp/tegra234-test-0005.dtb" "$carrier/tegra234-test-0005.dtb"
 make_staging "$work/s15" alpha
 if run_hook "$work/s15" "$work/stone-carrier.json" "$work/f15.json" >/dev/null 2>"$work/e15" \
-  && dtc -I dtb -O dts "$work/s15/tegra234-test-0005.dtb" 2>/dev/null | grep -q 'alpha = "present"'; then
+  && grep -q 'alpha = "present"' < <(dtc -I dtb -O dts "$work/s15/tegra234-test-0005.dtb" 2>/dev/null); then
   ok "a carrier DTB under the base name is merged, not refused"
 else
   bad "Shape A carrier was refused or not merged: $(cat "$work/e15")"

@@ -47,7 +47,7 @@ expect 1 mmcblk1p5 "root=PARTUUID=00000000-0000-0000-0000-000000000000" "a root 
 # reads the GPT entry from the disk node instead. Real GPT disks (sgdisk) with
 # the same GUIDs as above stand in for /dev/mmcblk0 and /dev/mmcblk1.
 if command -v sgdisk >/dev/null 2>&1; then
-  rm -rf "$w/sys"
+  rm -rf "${w:?}/sys"
   disk mmcblk0 x x
   disk mmcblk1 x x
   for f in "$w"/sys/block/*/*/uevent; do sed -i '/^PARTUUID=/d' "$f"; done

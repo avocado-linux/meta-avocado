@@ -121,14 +121,14 @@ run_flow() {
 
 run_flow sign 3 5
 { [ $rc -eq 1 ] \
-  && echo "$out" | grep -q 'ERR: device not responding in recovery mode (RCM)' \
-  && echo "$out" | grep -q 'enter recovery mode from cold' \
-  && ! echo "$out$err" | grep -q 'signing failed'; } \
+  && grep -q 'ERR: device not responding in recovery mode (RCM)' <<<"$out" \
+  && grep -q 'enter recovery mode from cold' <<<"$out" \
+  && ! grep -q 'signing failed' <<<"$out$err"; } \
   && ok "helper status 3 reports the unresponsive device, not a signing failure" \
   || bad "status 3: rc=$rc out=$out err=$err"
 
 run_flow sign 3 5
-{ echo "$err" | grep -qF 'log.initrd-flash.20260101' && echo "$err" | grep -q 'flash log line 5'; } \
+{ grep -qF 'log.initrd-flash.20260101' <<<"$err" && grep -q 'flash log line 5' <<<"$err"; } \
   && ok "the report names the flash log and prints its tail" \
   || bad "log header: err=$err"
 
@@ -138,23 +138,23 @@ grep -q 'ERR: device not responding in recovery mode (RCM)' "$w/work/$logfile" \
   || bad "ERR line missing from the log: $(cat "$w/work/$logfile")"
 
 run_flow sign 1 5
-{ echo "$out" | grep -q 'ERR: signing failed at' \
-  && ! echo "$out" | grep -q 'device not responding' \
-  && echo "$err" | grep -q 'flash log line 5'; } \
+{ grep -q 'ERR: signing failed at' <<<"$out" \
+  && ! grep -q 'device not responding' <<<"$out" \
+  && grep -q 'flash log line 5' <<<"$err"; } \
   && ok "helper status 1 keeps the signing failed message and prints the tail" \
   || bad "status 1: out=$out err=$err"
 
 run_flow sign 3 5
 shown=$(echo "$err" | grep -c '^flash log line ')
-{ [ "$shown" -eq 5 ] && echo "$err" | grep -q 'flash log line 1$'; } \
+{ [ "$shown" -eq 5 ] && grep -q 'flash log line 1$' <<<"$err"; } \
   && ok "a 5-line log is printed whole" || bad "5-line log: shown=$shown err=$err"
 
 run_flow sign 1 100
 shown=$(echo "$err" | grep -c '^flash log line ')
 { [ "$shown" -eq 40 ] \
-  && echo "$err" | grep -q 'flash log line 61$' \
-  && ! echo "$err" | grep -q 'flash log line 60$' \
-  && echo "$err" | grep -q 'flash log line 100$'; } \
+  && grep -q 'flash log line 61$' <<<"$err" \
+  && ! grep -q 'flash log line 60$' <<<"$err" \
+  && grep -q 'flash log line 100$' <<<"$err"; } \
   && ok "a 100-line log prints exactly its last 40 lines" \
   || bad "100-line log: shown=$shown"
 
@@ -163,28 +163,28 @@ shown=$(echo "$err" | grep -c '^flash log line ')
 EXTRA_LOG_LINE=$'before\033]0;retitled\007after\001\010\013\014\015\037\177end'
 run_flow sign 1 3
 EXTRA_LOG_LINE=
-{ echo "$err" | grep -qF 'before]0;retitledafterend' \
-  && ! printf '%s' "$err" | LC_ALL=C grep -q $'[\001\007\010\013\014\015\033\037\177]'; } \
+{ grep -qF 'before]0;retitledafterend' <<<"$err" \
+  && ! LC_ALL=C grep -q $'[\001\007\010\013\014\015\033\037\177]' <<<"$err"; } \
   && ok "ASCII control characters in the log tail never reach the terminal" \
   || bad "control characters: $(printf '%s' "$err" | od -c | head -5)"
 
 EXTRA_LOG_LINE=$'left\tright'
 run_flow sign 1 3
 EXTRA_LOG_LINE=
-printf '%s' "$err" | grep -qF $'left\tright' \
+grep -qF $'left\tright' <<<"$err" \
   && ok "a tab in the log tail survives" || bad "tab lost: $(printf '%s' "$err" | od -c | head -5)"
 
 # A failed step ends the run: the main flow has no guard of its own after the call.
 run_flow sign 3 2
-{ [ $rc -eq 1 ] && ! echo "$out" | grep -qx 'returned'; } \
+{ [ $rc -eq 1 ] && ! grep -qx 'returned' <<<"$out"; } \
   && run_flow rcm-boot 1 2 \
-  && { [ $rc -eq 1 ] && ! echo "$out" | grep -qx 'returned'; } \
+  && { [ $rc -eq 1 ] && ! grep -qx 'returned' <<<"$out"; } \
   && ok "a failed step ends the run instead of returning" \
   || bad "failed step returned: rc=$rc out=$out"
 
 # The recovery-boot step keeps its own message and also prints the tail.
 run_flow rcm-boot 1 2
-{ [ $rc -eq 1 ] && echo "$out" | grep -q 'ERR: RCM boot failed at' && echo "$err" | grep -q 'flash log line 2$'; } \
+{ [ $rc -eq 1 ] && grep -q 'ERR: RCM boot failed at' <<<"$out" && grep -q 'flash log line 2$' <<<"$err"; } \
   && ok "the recovery-boot step keeps its message and prints the tail" \
   || bad "rcm-boot: rc=$rc out=$out err=$err"
 
@@ -202,8 +202,8 @@ streams() {
   NOISE=
   { grep -q 'stub-stdout-line' "$w/work/$logfile" \
     && ! grep -q 'stub-stderr-line' "$w/work/$logfile" \
-    && echo "$out" | grep -q 'stub-stderr-line' \
-    && ! echo "$out" | grep -q 'stub-stdout-line'; }
+    && grep -q 'stub-stderr-line' <<<"$out" \
+    && ! grep -q 'stub-stdout-line' <<<"$out"; }
 }
 streams sign && ok "the signing step's stdout goes to the flash log and its stderr to the terminal" \
   || bad "sign streams: out=$out log=$(cat "$w/work/$logfile")"
@@ -212,7 +212,7 @@ streams rcm-boot && ok "the recovery-boot step's stdout goes to the flash log an
 
 # A step name nobody handles must not pass for a step that ran.
 run_flow bogus 0 1
-{ [ $rc -eq 1 ] && echo "$err" | grep -q 'unknown T234 step: bogus' && [ -z "$out" ]; } \
+{ [ $rc -eq 1 ] && grep -q 'unknown T234 step: bogus' <<<"$err" && [ -z "$out" ]; } \
   && ok "an unknown step name is refused" || bad "unknown step: rc=$rc out=$out err=$err"
 
 echo
