@@ -171,7 +171,7 @@ assert_safe_block_device() {
   if ! mounts=$(lsblk -nro MOUNTPOINT "$dev" 2>/dev/null); then
     die "refusing $dev: cannot read its mount state (lsblk failed)"
   fi
-  if printf '%s\n' "$mounts" | grep -q .; then
+  if grep -q . <<<"$mounts"; then
     lsblk -o NAME,SIZE,TYPE,RM,MOUNTPOINT "$dev" >&2
     die "refusing $dev: it has mounted partitions"
   fi
