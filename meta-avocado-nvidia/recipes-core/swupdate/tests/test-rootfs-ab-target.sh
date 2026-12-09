@@ -182,7 +182,7 @@ two_disks
 disk nvme0n1 nvme0n1p3=APP_b
 ROOTSRC=/dev/nvme0n1p1 run
 if [ "$pre_rc" -ne 0 ] && [ -z "$target" ] && [ ! -e "$R/tmp/target_rootfs" ] && [ -z "$switched" ] \
-  && echo "$pre_out" | grep -q "2 partitions on /dev/nvme0n1 carry PARTLABEL='APP_b'"; then
+  && grep -q "2 partitions on /dev/nvme0n1 carry PARTLABEL='APP_b'" <<<"$pre_out"; then
   pass "two target partitions on the booted disk refuse"
 else
   fail "duplicate target label on booted disk: target '$target' pre=$pre_rc switched='$switched'"
@@ -217,7 +217,7 @@ fresh
 two_disks
 ROOTSRC=/dev/nvme0n1p2 run
 if [ "$pre_rc" -ne 0 ] && [ -z "$target" ] && [ -z "$switched" ] \
-  && echo "$pre_out" | grep -q "nvbootctrl reports slot 0"; then
+  && grep -q "nvbootctrl reports slot 0" <<<"$pre_out"; then
   pass "an nvbootctrl slot that disagrees with the mounted root's label refuses"
 else
   fail "slot vs mounted label: target '$target' pre=$pre_rc switched='$switched'"
@@ -236,7 +236,7 @@ fresh
 two_disks
 ROOTSRC=/dev/nvme0n1p1 MOUNTED=nvme0n1p2 run
 if [ "$pre_rc" -ne 0 ] && [ -z "$target" ] && [ -z "$switched" ] \
-  && echo "$pre_out" | grep -q "appears to be mounted"; then
+  && grep -q "appears to be mounted" <<<"$pre_out"; then
   pass "a mounted target refuses"
 else
   fail "mounted target: target '$target' pre=$pre_rc switched='$switched'"
@@ -264,7 +264,7 @@ fresh
 two_disks
 ROOTSRC=/dev/nvme0n1p1 FORGE_TARGET=mmcblk0p2 run
 if [ "$pre_rc" -eq 0 ] && [ "$post_rc" -ne 0 ] && [ -z "$switched" ] \
-  && echo "$post_out" | grep -q "Not switching the boot slot"; then
+  && grep -q "Not switching the boot slot" <<<"$post_out"; then
   pass "the post-install refuses to switch the slot for a target on another disk"
 else
   fail "post cross-disk: post=$post_rc switched='$switched'"
@@ -282,7 +282,7 @@ post_rc=$?
 switched=$(cat "$work/nvbootctrl.log")
 # It must also say why, rather than report a mismatch against an empty disk.
 if [ "$post_rc" -ne 0 ] && [ -z "$switched" ] \
-  && echo "$post_out" | grep -q "Could not derive the booted disk from 'overlay'"; then
+  && grep -q "Could not derive the booted disk from 'overlay'" <<<"$post_out"; then
   pass "the post-install refuses to switch when / is not on a partition"
 else
   fail "post, unknown booted disk: post=$post_rc switched='$switched'"

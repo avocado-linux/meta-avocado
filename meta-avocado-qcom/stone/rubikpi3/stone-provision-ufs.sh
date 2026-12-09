@@ -135,7 +135,7 @@ fi
 # 5. Wait for QDL device on USB
 echo "Waiting for QDL device..."
 for i in {1..30}; do
-  if lsusb | grep -q "05c6:9008"; then
+  if grep -q "05c6:9008" < <(lsusb); then
     echo "QDL device found"
     sleep 1 # let it settle
     break
@@ -149,7 +149,7 @@ for i in {1..30}; do
     # board cannot be flashed. Only a physical power cycle into EDL gets
     # back to 9008. Worth saying out loud -- otherwise this reads as a
     # missing cable or a udev problem.
-    if lsusb | grep -q "05c6:900e"; then
+    if grep -q "05c6:900e" < <(lsusb); then
       echo "       Board is in dload/ramdump mode (05c6:900e), not EDL." >&2
       echo "       qdl cannot flash that -- power cycle the board into EDL." >&2
     fi

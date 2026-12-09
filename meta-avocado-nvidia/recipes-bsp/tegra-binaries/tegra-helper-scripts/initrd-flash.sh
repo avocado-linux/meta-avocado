@@ -434,7 +434,7 @@ find_usb_instance_from_device() {
       # Extract bus and device number from path (e.g., /sys/devices/pci0000:00/0000:00:14.0/usb2/2-10)
       local usb_path_info
       usb_path_info=$(basename "$current_path")
-      if echo "$usb_path_info" | grep -q '^[0-9]\+-[0-9.]\+'; then
+      if grep -q '^[0-9]\+-[0-9.]\+' <<<"$usb_path_info"; then
         echo "$usb_path_info"
         return 0
       fi
@@ -552,7 +552,7 @@ unmount_and_release() {
       umount -f "$mnt" 2>/dev/null || umount -l "$mnt" 2>/dev/null
     fi
     # Clean up mount point if it's one we created
-    if echo "$mnt" | grep -q "^/tmp/usb_mount"; then
+    if grep -q "^/tmp/usb_mount" <<<"$mnt"; then
       rmdir "$mnt" 2>/dev/null
     fi
   fi
@@ -596,7 +596,7 @@ wait_for_usb_storage() {
         fi
       elif [ -n "$usbi" ] && [ "$check_usb_instance" = "yes" ]; then
         cand_devpath=$(get_device_property "$candidate" "DEVPATH")
-        if echo "$cand_devpath" | grep -q "/$usbi/" 2>/dev/null; then
+        if grep -q "/$usbi/" 2>/dev/null <<<"$cand_devpath"; then
           ok=yes
         fi
       else
@@ -674,7 +674,7 @@ wait_for_exported_storage() {
         fi
       elif [ -n "$usbi" ] && [ "$check_usb_instance" = "yes" ]; then
         cand_devpath=$(get_device_property "$candidate" "DEVPATH")
-        if echo "$cand_devpath" | grep -q "/$usbi/" 2>/dev/null; then
+        if grep -q "/$usbi/" 2>/dev/null <<<"$cand_devpath"; then
           ok=yes
         fi
       else
@@ -740,7 +740,7 @@ ensure_rcm_boot_errexit() {
   local tmp
   grep -qx 'set -e' rcm-boot.sh && return 0
   tmp=$(mktemp rcm-boot.XXXXXX) || return 1
-  if head -n 1 rcm-boot.sh | grep -q '^#!'; then
+  if grep -q '^#!' < <(head -n 1 rcm-boot.sh); then
     {
       head -n 1 rcm-boot.sh
       echo 'set -e'
@@ -1008,7 +1008,7 @@ write_to_device_t234() {
   local dev
 
   # For external devices like nvme0n1, wait for exported storage with size validation
-  if echo "$devname" | grep -qE '^(nvme[0-9]+n[0-9]+|mmcblk[0-9]+)'; then
+  if grep -qE '^(nvme[0-9]+n[0-9]+|mmcblk[0-9]+)' <<<"$devname"; then
     echo "Waiting for exported external storage device: $devname" >&2
     dev=$(wait_for_exported_storage "$session_id" "$devname" "$usb_instance" 1000)
   else
@@ -1091,7 +1091,7 @@ get_board_info_t264() {
   # boardvars.sh is written by the flash helper at runtime.
   # shellcheck disable=SC1091
   . ./boardvars.sh
-  if echo "$CHIP_SKU" | grep -q ":" 2>/dev/null; then
+  if grep -q ":" 2>/dev/null <<<"$CHIP_SKU"; then
     chip_sku=$(echo "$CHIP_SKU" | cut -d: -f4)
   else
     chip_sku=$CHIP_SKU
