@@ -1,4 +1,8 @@
-inherit cargo cargo-update-recipe-crates
+inherit cargo cargo-update-recipe-crates pkgconfig
+
+# The cargo class exports ZSTD_SYS_USE_PKG_CONFIG, so zstd-sys links the
+# system libzstd through pkg-config instead of building its bundled copy.
+DEPENDS += "zstd"
 
 SRCBRANCH = "main"
 SRCREV = "3e7c047413f47635011aa8a0ff81c2366d475c41"
