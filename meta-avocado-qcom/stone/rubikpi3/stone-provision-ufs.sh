@@ -47,7 +47,7 @@ cp "$var_file" "$var_name"
 # 4. Wait for QDL device on USB
 echo "Waiting for QDL device..."
 for i in {1..30}; do
-  if lsusb | grep -q "05c6:9008"; then
+  if grep -q "05c6:9008" < <(lsusb); then
     echo "QDL device found"
     sleep 1 # let it settle
     break

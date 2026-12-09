@@ -498,7 +498,7 @@ fi
 # Check if any NVIDIA device is in RCM mode (vendor 0955).
 # All Jetson boards in RCM use NVIDIA vendor ID 0955 with varying product IDs.
 check_rcm() {
-  lsusb -d 0955: 2>/dev/null | grep -qi "APX\|rcm" && return 0
+  grep -qi "APX\|rcm" < <(lsusb -d 0955: 2>/dev/null) && return 0
   # Fallback: check known RCM product IDs if grep doesn't match description
   for pid in 7018 7418 7019 7e19 7023 7223 7323 7423 7523 7623; do
     lsusb -d 0955:$pid >/dev/null 2>&1 && return 0

@@ -180,7 +180,7 @@ write_boot_entry() {
 # Sets rc, out, rootfs (device mounted on /sysroot, empty if none), and
 # leaves every hexdump call in $work/hexdump.log.
 scenario() {
-  rm -rf "$work/root"
+  rm -rf "${work:?}/root"
   mkdir -p "$work/root/by-partuuid" "$work/root/sys/block" "$work/root/sys/class/block" "$work/root/dev"
   echo "$1" >"$work/root/cmdline"
   cat >"$work/table"
@@ -251,7 +251,7 @@ fi
 # Pinned PARTUUID absent and two disks carry APP: refuse rather than guess.
 scenario "$CMDLINE" "" <<<"mmcblk0p1 APP x-sd
 nvme0n1p1 APP x-nvme"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "refusing to guess"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "refusing to guess" <<<"$out"; then
   pass "an absent pin with two APP disks stops instead of mounting one"
 else
   fail "ambiguous fallback: mounted '${rootfs}' (rc=$rc)"
@@ -259,7 +259,7 @@ fi
 
 # Pinned PARTUUID absent and exactly one APP: boot it, and say so.
 scenario "$CMDLINE" "" <<<"nvme0n1p1 APP x-nvme"
-if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && echo "$out" | grep -q "WARNING: PARTUUID="; then
+if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && grep -q "WARNING: PARTUUID=" <<<"$out"; then
   pass "an absent pin with one APP disk boots it with a warning"
 else
   fail "single-disk fallback: mounted '${rootfs}' (rc=$rc)"
@@ -301,7 +301,7 @@ fi
 # carry APP: the booted disk settles it instead of refusing.
 BOOT_CTRL=14160000 scenario "$CMDLINE" "" <<<"mmcblk0p1 APP x-sd
 nvme0n1p1 APP x-nvme"
-if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && echo "$out" | grep -q "disk firmware booted from"; then
+if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && grep -q "disk firmware booted from" <<<"$out"; then
   pass "an absent pin with two APP disks boots the booted one, with a warning"
 else
   fail "absent pin, booted NVMe: mounted '${rootfs}' (rc=$rc)"
@@ -309,7 +309,7 @@ fi
 
 # The boot entry names a controller with no APP behind it: still ambiguous.
 BOOT_CTRL=3610000 scenario "" "" <<<"$TWO_DISKS"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "refusing to guess"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "refusing to guess" <<<"$out"; then
   pass "a boot entry naming neither APP disk stops"
 else
   fail "boot entry on another controller: mounted '${rootfs}' (rc=$rc)"
@@ -318,7 +318,7 @@ fi
 # Two APP disks behind the booted controller: the signal does not decide.
 BOOT_CTRL=3610000 scenario "" "" <<<"sda1 APP u1
 sdb1 APP u2"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "refusing to guess"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "refusing to guess" <<<"$out"; then
   pass "two APP disks behind the booted controller stop"
 else
   fail "two disks on the booted controller: mounted '${rootfs}' (rc=$rc)"
@@ -326,7 +326,7 @@ fi
 
 # No pin and no boot entry: two APP disks stop instead of taking the first.
 scenario "" "" <<<"$TWO_DISKS"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "refusing to guess"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "refusing to guess" <<<"$out"; then
   pass "without a pin or a boot entry, two APP disks stop"
 else
   fail "unpinned, no boot entry: mounted '${rootfs}' (rc=$rc)"
@@ -360,7 +360,7 @@ fi
 # must wait for it rather than settle on the SD card it sees first.
 BOOT_CTRL=14160000 scenario "" "" <<<"mmcblk0p1 APP $pa-sd
 nvme0n1p1 APP $pa 3"
-if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && ! echo "$out" | grep -q -e "is absent" -e "not behind"; then
+if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && ! grep -q -e "is absent" -e "not behind" <<<"$out"; then
   pass "without a pin, the init waits for a booted NVMe that enumerates late"
 else
   fail "unpinned late NVMe: mounted '${rootfs}' (rc=$rc): $(echo "$out" | tail -2)"
@@ -369,7 +369,7 @@ fi
 # Pinned: the pinned partition enumerates three ticks after an SD card APP.
 scenario "$CMDLINE" "" <<<"mmcblk0p1 APP x-sd
 nvme0n1p1 APP $pa 3"
-if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && ! echo "$out" | grep -q -e "is absent" -e "not behind"; then
+if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && ! grep -q -e "is absent" -e "not behind" <<<"$out"; then
   pass "the init waits for a pinned partition that enumerates late"
 else
   fail "pinned late NVMe: mounted '${rootfs}' (rc=$rc): $(echo "$out" | tail -2)"
@@ -378,7 +378,7 @@ fi
 # The only APP is on a disk the boot entry does not name: boot it, but say so.
 BOOT_CTRL=14160000 scenario "" "" <<<"mmcblk0p1 APP $pa-sd"
 if [ "$rc" -eq 0 ] && [ "$rootfs" = "mmcblk0p1" ] \
-  && echo "$out" | grep -q "not behind the booted controller 14160000"; then
+  && grep -q "not behind the booted controller 14160000" <<<"$out"; then
   pass "a single APP off the booted controller boots with a warning"
 else
   fail "single APP off controller: mounted '${rootfs}' (rc=$rc): $(echo "$out" | tail -2)"
@@ -394,7 +394,7 @@ fi
 
 # An FV boot entry has no MemoryMapped node: no signal, so two APPs stop.
 BOOT_KIND=nomm BOOT_CTRL=14160000 scenario "" "" <<<"$TWO_DISKS"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "controller 'none'"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "controller 'none'" <<<"$out"; then
   pass "a boot entry with no MemoryMapped node gives no signal"
 else
   fail "no MemoryMapped node: mounted '${rootfs}' (rc=$rc)"
@@ -402,7 +402,7 @@ fi
 
 # A MemoryMapped pattern after the End node is OptionalData, not a device path.
 BOOT_KIND=optdata BOOT_CTRL=14160000 scenario "" "" <<<"$TWO_DISKS"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "controller 'none'"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "controller 'none'" <<<"$out"; then
   pass "bytes past the device path End node are not read as a node"
 else
   fail "OptionalData read as a node: mounted '${rootfs}' (rc=$rc)"
@@ -410,7 +410,7 @@ fi
 
 # A MemoryMapped node cut short by the end of the variable is not trusted.
 BOOT_KIND=truncmm BOOT_CTRL=14160000 scenario "" "" <<<"$TWO_DISKS"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "controller 'none'"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "controller 'none'" <<<"$out"; then
   pass "a truncated MemoryMapped node gives no signal"
 else
   fail "truncated MemoryMapped node: mounted '${rootfs}' (rc=$rc)"
@@ -426,7 +426,7 @@ fi
 
 # No boot signal, two APP disks, and root= names one of them: take it.
 scenario "root=PARTUUID=$pa" "" <<<"$TWO_DISKS"
-if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && echo "$out" | grep -q "the one root=PARTUUID=$pa names"; then
+if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && grep -q "the one root=PARTUUID=$pa names" <<<"$out"; then
   pass "without a pin or a boot entry, root= naming one APP disk settles it"
 else
   fail "root= names one: mounted '${rootfs}' (rc=$rc): $(echo "$out" | tail -2)"
@@ -451,14 +451,14 @@ fi
 
 # root= that names neither APP disk, or both, still stops.
 scenario "root=PARTUUID=nowhere" "" <<<"$TWO_DISKS"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "refusing to guess"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "refusing to guess" <<<"$out"; then
   pass "root= naming neither APP disk stops"
 else
   fail "root= names neither: mounted '${rootfs}' (rc=$rc)"
 fi
 
 scenario "root=PARTLABEL=APP" "" <<<"$TWO_DISKS"
-if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && echo "$out" | grep -q "refusing to guess"; then
+if [ "$rc" -ne 0 ] && [ -z "$rootfs" ] && grep -q "refusing to guess" <<<"$out"; then
   pass "root= naming both APP disks stops"
 else
   fail "root= names both: mounted '${rootfs}' (rc=$rc)"
@@ -467,7 +467,7 @@ fi
 # The pin is absent, two disks carry APP, and root= names one of them.
 scenario "$CMDLINE root=PARTUUID=x-nvme" "" <<<"mmcblk0p1 APP x-sd
 nvme0n1p1 APP x-nvme"
-if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && echo "$out" | grep -q "WARNING: PARTUUID=$PA is absent and 2"; then
+if [ "$rc" -eq 0 ] && [ "$rootfs" = "nvme0n1p1" ] && grep -q "WARNING: PARTUUID=$PA is absent and 2" <<<"$out"; then
   pass "an absent pin with two APP disks boots the one root= names, with a warning"
 else
   fail "absent pin, root= names one: mounted '${rootfs}' (rc=$rc): $(echo "$out" | tail -2)"

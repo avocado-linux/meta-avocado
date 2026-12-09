@@ -73,21 +73,21 @@ rc=$?
 # Non-zero alone would also be satisfied by a failed function extraction or an
 # unbound variable in the harness, so the timeout line itself has to be there:
 # the handler must have reached its own timeout path, not merely died.
-if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q "Timeout waiting for exported storage device mmcblk0"; then
+if [ "$rc" -ne 0 ] && grep -q "Timeout waiting for exported storage device mmcblk0" <<<"$out"; then
   pass "the handler reaches its timeout path and fails"
 else
   fail "handler did not report a timeout for mmcblk0 (rc=$rc): $(printf '%s' "$out" | head -4)"
 fi
 
 # The requested device must appear as something the TARGET was asked for.
-if printf '%s\n' "$out" | grep -qi "target" && printf '%s\n' "$out" | grep -q "mmcblk0"; then
+if grep -qi "target" <<<"$out" && grep -q "mmcblk0" <<<"$out"; then
   pass "the message names the target and the device it was asked to export"
 else
   fail "message does not attribute the failure to the target: $(printf '%s' "$out" | head -4)"
 fi
 
 # The one place the reason exists has to be named.
-if printf '%s\n' "$out" | grep -qiE 'uart|serial|console'; then
+if grep -qiE 'uart|serial|console' <<<"$out"; then
   pass "the message points at the debug console for the reason"
 else
   fail "message does not point at the serial console"

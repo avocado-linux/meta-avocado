@@ -62,10 +62,10 @@ read -r _
 
 echo "Waiting for stm32mp2 USB-DFU device (${DFU_VID_PID})..."
 for _ in $(seq 1 30); do
-  if dfu-util -l 2>/dev/null | grep -q "${DFU_VID_PID}"; then break; fi
+  if grep -q "${DFU_VID_PID}" < <(dfu-util -l 2>/dev/null); then break; fi
   sleep 1
 done
-if ! dfu-util -l 2>/dev/null | grep -q "${DFU_VID_PID}"; then
+if ! grep -q "${DFU_VID_PID}" < <(dfu-util -l 2>/dev/null); then
   echo "ERROR: no DFU device found at ${DFU_VID_PID}. Check BOOT pins and USB cable." >&2
   exit 1
 fi

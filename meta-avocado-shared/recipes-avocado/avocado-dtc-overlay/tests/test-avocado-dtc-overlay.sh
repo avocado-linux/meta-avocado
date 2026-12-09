@@ -70,7 +70,7 @@ cat >"$work/path.dtso" <<'EOF'
 };
 EOF
 if run --src "$work/path.dtso" --out "$work/path.dtbo" >/dev/null 2>"$work/path.err"; then
-  if fdtget -l "$work/path.dtbo" / 2>/dev/null | grep -q '^fragment@'; then
+  if grep -q '^fragment@' < <(fdtget -l "$work/path.dtbo" / 2>/dev/null); then
     ok "path-targeted label-free overlay builds (no false negative on absent __symbols__)"
   else
     bad "path overlay built but produced no fragment@ node"
@@ -98,7 +98,7 @@ cat >"$work/phandle.dtso" <<'EOF'
 };
 EOF
 if run --src "$work/phandle.dtso" --out "$work/phandle.dtbo" >/dev/null 2>"$work/phandle.err"; then
-  if fdtget -l "$work/phandle.dtbo" / 2>/dev/null | grep -q '^__fixups__$'; then
+  if grep -q '^__fixups__$' < <(fdtget -l "$work/phandle.dtbo" / 2>/dev/null); then
     ok "external-phandle overlay builds with dt-bindings include and exports __fixups__"
   else
     bad "phandle overlay built but __fixups__ missing"
@@ -160,7 +160,7 @@ nobind="$work/kernel-nobindings"
 mkdir -p "$nobind" # exists, but has no include/dt-bindings
 if "$wrapper" --kdir "$nobind" --src "$work/path.dtso" \
   --out "$work/nobind.dtbo" >/dev/null 2>"$work/nobind.err"; then
-  if fdtget -l "$work/nobind.dtbo" / 2>/dev/null | grep -q '^fragment@'; then
+  if grep -q '^fragment@' < <(fdtget -l "$work/nobind.dtbo" / 2>/dev/null); then
     ok "no-#include overlay builds without a dt-bindings tree"
   else
     bad "no-#include overlay built but produced no fragment@ node"
@@ -189,7 +189,7 @@ fi
 # compile via dtc directly).
 if CPP="/nonexistent/definitely-not-a-cpp" "$wrapper" --kdir "$kdir" --src "$work/path.dtso" \
   --out "$work/nocpp.dtbo" >/dev/null 2>"$work/nocpp.err"; then
-  if fdtget -l "$work/nocpp.dtbo" / 2>/dev/null | grep -q '^fragment@'; then
+  if grep -q '^fragment@' < <(fdtget -l "$work/nocpp.dtbo" / 2>/dev/null); then
     ok "no-#include overlay builds with no usable preprocessor (cpp skipped)"
   else
     bad "no-#include overlay built but produced no fragment@ node"
@@ -203,7 +203,7 @@ fi
 # name; the wrapper must word-split it rather than command -v the whole string.
 if CPP="cpp -DAVOCADO_MULTITOK" "$wrapper" --kdir "$kdir" --src "$work/phandle.dtso" \
   --out "$work/multitok.dtbo" >/dev/null 2>"$work/multitok.err"; then
-  if fdtget -l "$work/multitok.dtbo" / 2>/dev/null | grep -q '^__fixups__$'; then
+  if grep -q '^__fixups__$' < <(fdtget -l "$work/multitok.dtbo" / 2>/dev/null); then
     ok "multi-token \$CPP is word-split and used"
   else
     bad "multi-token \$CPP built but __fixups__ missing"
@@ -302,7 +302,7 @@ cat >"$work/short.dtso" <<'EOF'
 };
 EOF
 if run --src "$work/short.dtso" --out "$work/short.dtbo" >/dev/null 2>"$work/short.err"; then
-  if fdtget -l "$work/short.dtbo" / 2>/dev/null | grep -q '^__fixups__$'; then
+  if grep -q '^__fixups__$' < <(fdtget -l "$work/short.dtbo" / 2>/dev/null); then
     ok "&label shorthand builds and its external target is covered by __fixups__"
   else
     bad "&label shorthand built without __fixups__"

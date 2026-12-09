@@ -181,7 +181,7 @@ echo ""
 echo "Unmounting any mounted partitions on ${target_device}..."
 
 for part in "${target_device}"*; do
-  if mountpoint -q "$part" 2>/dev/null || mount | grep -q "^${part} "; then
+  if mountpoint -q "$part" 2>/dev/null || grep -q "^${part} " < <(mount); then
     echo "  Unmounting ${part}..."
     umount "$part" 2>/dev/null || true
   fi

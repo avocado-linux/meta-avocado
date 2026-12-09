@@ -249,7 +249,7 @@ fi
 echo "Proceeding with firmware write..."
 
 # Unmount any mounted partitions on the target device
-if mount | grep -q "${sd_block_device}"; then
+if grep -q "${sd_block_device}" < <(mount); then
   echo "Unmounting any mounted partitions on ${sd_block_device}..."
   if ! umount "${sd_block_device}"* 2>/dev/null; then
     echo "Error: Failed to unmount partitions on ${sd_block_device}"
