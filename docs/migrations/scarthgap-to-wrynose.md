@@ -126,7 +126,7 @@ before we can re-pin.
 
 | Repo | Latest branch we'd track | Note |
 |---|---|---|
-| meta-lts-mixins | `scarthgap/rust` | Likely obsolete in wrynose — rust/go integrated upstream now; verify whether this layer is still needed before forward-porting |
+| meta-lts-mixins | `wrynose/rust` | Still needed on wrynose: it carries Rust 1.100.1, newer than OE-core's. Enabled in [kas/base.yml](../../kas/base.yml) as `meta-lts-mixins-rust` (the qcom `meta-lts-mixins` entry for `wrynose/linux-firmware` is separate) |
 | meta-basler-tools | `scarthgap` | Only `kirkstone`, `scarthgap` exist |
 | meta-grinn-astra | `scarthgap_6.12_v2.2.0` | Synaptics-style versioned branches |
 | meta-alif | `scarthgap` | |
@@ -161,7 +161,7 @@ here unblocks every machine simultaneously.
 | `kas/extra/basler.yml` | meta-basler-tools | `hardknott honister kirkstone scarthgap` | Upstream creates a wrynose branch (no main/master, no wrynose ref exists today) |
 | `kas/extra/ros.yml` | meta-ros (meta-ros-common, meta-ros2, meta-ros2-jazzy) | `whinlatter` | meta-ros HEAD adds wrynose to all three sublayers |
 | `kas/extra/realsense.yml` | meta-intel-realsense | `scarthgap` | meta-intel-realsense HEAD adds wrynose |
-| `meta-lts-mixins` repo block in [kas/base.yml](../../kas/base.yml) | meta-lts-mixins (`scarthgap/rust`) | `scarthgap` (`scarthgap-rust-mixin`) | Likely **delete outright** — rust is in OE-core natively from walnascar onward, so this backport layer is obsolete on wrynose. Verify nothing in our tree relies on its rust recipes before removing permanently |
+| `meta-lts-mixins-rust` repo block in [kas/base.yml](../../kas/base.yml) | meta-lts-mixins (`wrynose/rust`) | `wrynose` | **Kept and re-enabled.** OE-core carries rust natively from walnascar onward, but at an older version than the 1.100.1 avocado-cli needs, so wrynose takes Rust 1.100.1 from this layer. The mixin's cargo classes replace OE-core's for every Rust recipe, so recipes that relied on the old classes were ported the way scarthgap's were (zstd through pkg-config, the cargo profile) |
 
 ### Per-machine disablements
 
@@ -260,7 +260,7 @@ attempt and what was done to unblock it.
 | 1 | `Layer atmel is not compatible with the core layer which only supports these series: wrynose (layer is compatible with scarthgap)` | Commented out `kas/extra/atecc.yml` include in [kas/extra.yml](../../kas/extra.yml) |
 | 2 | (preemptive) | Commented out the rest of the known-blocked extras on the common path: `peridio.yml`, `webkit.yml`, `fwup.yml`, `basler.yml`, `ros.yml`, `realsense.yml` |
 | 3 | `Layer meta-avocado is not compatible with the core layer which only supports these series: wrynose (layer is compatible with scarthgap)` | Bumped `LAYERSERIES_COMPAT_*` from `scarthgap` to `wrynose` in all 14 in-tree layers (meta-avocado, meta-avocado-{shared,distro,sdk,qemu,nvidia,nxp,raspberrypi,rockchip,rubikpi,stm,synaptics,tpm,x86-64}) |
-| 4 | `Layer scarthgap-rust-mixin is not compatible with the core layer which only supports these series: wrynose (layer is compatible with scarthgap)` | Commented out the `meta-lts-mixins` repo block in [kas/base.yml](../../kas/base.yml). Layer is rust backport for scarthgap; obsolete on wrynose since rust is in OE-core |
+| 4 | `Layer scarthgap-rust-mixin is not compatible with the core layer which only supports these series: wrynose (layer is compatible with scarthgap)` | Commented out the `meta-lts-mixins` repo block in [kas/base.yml](../../kas/base.yml), since the scarthgap-branch layer was not compatible with wrynose. Later re-enabled from the `wrynose/rust` branch as `meta-lts-mixins-rust` to take Rust 1.100.1 |
 | 5 | `Variable TCLIBCAPPEND is no longer used, modify TMPDIR directly if required` (file: `meta-avocado/conf/distro/avocado.inc:10`) plus duplicate-inclusion warnings for `no-static-libs.inc`, `security_flags.inc`, `yocto-uninative.inc` | Deleted `TCLIBCAPPEND = ""`, the three explicit `require` lines, and `INHERIT += "uninative"` from `avocado.inc`. See In-Tree Code Migrations section above |
 | 6 | (a) 8 recipes failing parse with `Using S = ${WORKDIR} is no longer supported`. (b) `nativesdk-dummy-provides.bb` python error in `dummy-sdk-package.inc` (`AttributeError: 'NoneType' object has no attribute 'startswith'`). (c) `nativesdk-qemu-vcontainer.bb` from meta-virtualization can't find `0001-sched_attr-Do-not-define-for-glibc-2.41.patch`. (d) Whitespace-around-assignment warnings | (a) `S = "${WORKDIR}"` → `S = "${UNPACKDIR}"` in 17 recipes (broader sweep beyond the 8 that errored); also replaced `${WORKDIR}/<file>` → `${UNPACKDIR}/<file>` in their do_install / LIC_FILES_CHKSUM / DT_FILES_PATH. (b) Added `DUMMYSDK_PKGDATA_VARNAME` and `DUMMYSDK_EXTRASTAMP_VARNAME` to nativesdk-dummy-provides.bb. (c) Audited backports: deleted python3-tzdata, chromium upstream-mirror files, systemd backport, qemu backport, qemu-user-static (see Backport Removals section). Emptied `backports.json`. (d) Fixed whitespace in 4 recipes |
 | 7 | `ParseError ...nativesdk-systemd-systemctl_257.6.bb:3: Could not include required file systemd.inc` (consequence of deleting our systemd 258.1 backport, which provided the local `systemd.inc`) | Renamed `nativesdk-systemd-systemctl_257.6.bb` → `nativesdk-systemd-systemctl_259.5.bb` to match wrynose OE-core systemd version. The `require systemd.inc` now resolves to OE-core's wrynose `systemd.inc` |
@@ -386,7 +386,8 @@ that one is correct, not drift.)
       wrynose build matrix and its offline `do_unpack` fails, revisit with a
       minimal `2.18-avocado` carrying only the `_contains_lfs` subdir-walk
       hunk. Pin bumped to upstream `2.18` head `22021758`.
-- [ ] Confirm whether meta-lts-mixins is still needed under wrynose.
+- [x] Confirm whether meta-lts-mixins is still needed under wrynose: yes, for
+      Rust 1.100.1, as `meta-lts-mixins-rust` on `wrynose/rust`.
 - [ ] Track upstream wrynose support PRs / issues for each blocked
       layer; bump pins as they land.
 - [ ] First clean `kas build` of the distro target on wrynose pins

@@ -22,8 +22,9 @@
 # out of recipe-sysroot-native. The recipe this appends to declares that depends
 # flag on meta-lts-mixins rust_1.92.0 and oe-core wrynose rust_1.94.1, but not on
 # oe-core scarthgap rust_1.75.0, which patches with patchelf-uninative instead.
-# Nothing pins PREFERRED_VERSION_rust, and kas/base.yml contemplates dropping the
-# mixins layer outright, so re-declare it here rather than inherit it by luck.
+# Nothing pins PREFERRED_VERSION_rust, and wrynose takes Rust 1.100.1 from the
+# wrynose/rust mixin layer in kas/base.yml, so re-declare it here rather than
+# inherit it by luck.
 do_rust_setup_snapshot[depends] += "patchelf-native:do_populate_sysroot"
 
 do_rust_setup_snapshot:append () {
