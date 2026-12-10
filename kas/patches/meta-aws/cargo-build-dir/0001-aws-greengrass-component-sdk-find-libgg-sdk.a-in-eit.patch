@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lee Reinhardt <l.reinhardt@peridio.com>
+Date: Wed, 9 Dec 2026 17:39:26 -0700
+Subject: [PATCH] aws-greengrass-component-sdk: find libgg-sdk.a in either
+ cargo build-dir layout
+
+Since cargo 1.100 the new build-dir layout is always on, so a build
+script's out dir moves from build/<pkg>-<hash>/out to
+build/<pkg>/<hash>/out. do_install copied libgg-sdk.a from the old
+path only and fails with 'cannot stat' under rust 1.100.
+
+Look the library up under the build dir in either layout and take the
+newest match, so a tree built before and after the upgrade installs
+this build's copy. Stop with a clear error when there is none.
+---
+ .../aws-greengrass-component-sdk_1.1.0.bb             | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/recipes-sdk/aws-greengrass-component-sdk/aws-greengrass-component-sdk_1.1.0.bb b/recipes-sdk/aws-greengrass-component-sdk/aws-greengrass-component-sdk_1.1.0.bb
+index b407fc0a5..39ded7622 100644
+--- a/recipes-sdk/aws-greengrass-component-sdk/aws-greengrass-component-sdk_1.1.0.bb
++++ b/recipes-sdk/aws-greengrass-component-sdk/aws-greengrass-component-sdk_1.1.0.bb
+@@ -149,8 +149,15 @@ do_install() {
+             install -m 0644 ${B}/target/${CARGO_TARGET_SUBDIR}/deps/libgg_sdk-*.rmeta ${D}${libdir}/rustlib/${RUST_HOST_SYS}/lib/
+         fi
+ 
+-        # Install C static library
+-        install -m 0644 ${B}/target/${CARGO_TARGET_SUBDIR}/build/aws-greengrass-component-sdk-*/out/libgg-sdk.a ${D}${libdir}/
++        # Install C static library. The build script's out dir is
++        # build/<pkg>-<hash>/out before cargo 1.100 and build/<pkg>/<hash>/out
++        # from 1.100 on (the new build-dir layout). Take the newest match, so a
++        # tree built before and after the upgrade still installs this build's.
++        gg_lib=$(find ${B}/target/${CARGO_TARGET_SUBDIR}/build -path '*aws-greengrass-component-sdk*/out/libgg-sdk.a' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
++        if [ -z "$gg_lib" ]; then
++            bbfatal "libgg-sdk.a not found under ${B}/target/${CARGO_TARGET_SUBDIR}/build"
++        fi
++        install -m 0644 "$gg_lib" ${D}${libdir}/
+ 
+         # Install headers
+         install -d ${D}${includedir}/gg

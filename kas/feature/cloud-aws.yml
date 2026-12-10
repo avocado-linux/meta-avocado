@@ -9,6 +9,12 @@ repos:
     commit: a498da240af9a9c80a8a3d4bd494c2e12165c74e
     layers:
       .:
+    # Rust 1.100 (rust mixin, kas/base.yml) moves cargo build-script out dirs;
+    # upstream meta-aws still assumes the old layout.
+    patches:
+      cargo-build-dir:
+        repo: meta-avocado
+        path: kas/patches/meta-aws/cargo-build-dir
 
 local_conf_header:
   extra-aws: |
