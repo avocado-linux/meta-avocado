@@ -114,7 +114,7 @@ class TestMulticonfigRecipes(unittest.TestCase):
     def test_an_empty_list_adds_no_dependency(self):
         self.assertEqual(_mcdepends("")[0], [])
 
-    def test_a_malformed_entry_warns_and_is_skipped(self):
+    def test_mcdepends_skips_an_entry_without_a_recipe_and_warns(self):
         appended, warnings = _mcdepends("jetson-l4t")
         self.assertEqual(appended, [])
         self.assertEqual(len(warnings), 1)
