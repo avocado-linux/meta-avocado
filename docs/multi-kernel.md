@@ -454,14 +454,18 @@ writes `avocado-repo.map` and runs the multi-kernel merge. When you only need a
 few packages in the local feed, for example the kernel and its modules, or a
 recipe the builder cannot compile in full, narrow the build with two variables.
 Both are supported settings, defined in the layer and meant to be overridden
-from a kas file or `local.conf`:
+from a kas file in the form shown below:
 
 | Variable | Default | What it controls |
 |---|---|---|
 | `AVOCADO_DISTRO_FEED_TASKS` | `avocado-core:do_build avocado-stone:do_build avocado-pkg-extra:do_build avocado-pkg-sdk-all:do_build` (`avocado-distro.bb`) | The default multiconfig's meta-targets that `do_compile` and `do_multikernel_merge` wait for. An empty value builds none of them. |
 | `AVOCADO_MULTIKERNEL_MC_RECIPES` | every `<mc>:<recipe>` pair of the machine's `feature/multi-kernel-*.yml` | The alternate-multiconfig recipes that are built through `mcdepends` and merged. List only the pairs you want. |
 
-Set them for `avocado-distro` only, so no other recipe sees the change:
+Set them for `avocado-distro` only, so no other recipe sees the change. The
+`:pn-avocado-distro` form is required for `AVOCADO_DISTRO_FEED_TASKS`, not only
+a scope: `avocado-distro.bb` assigns it with a plain `=`, so
+`AVOCADO_DISTRO_FEED_TASKS = ""` in `local.conf` or a kas header is overwritten
+when the recipe is parsed and the full build runs with no warning:
 
 ```yaml
 header:
@@ -489,10 +493,12 @@ Constraints:
 
 - Keep `AVOCADO_MULTIKERNEL_MC_RECIPES` to whole `<mc>:<recipe>` pairs. An entry
   without a recipe is skipped with a warning.
-- When `avocado-cve-report` builds the feed SBOM, `AVOCADO_FEED_SBOM_TARGETS` (in
-  `meta-avocado-sbom`) names the same meta-targets as `AVOCADO_DISTRO_FEED_TASKS`
-  and must be narrowed with it, or the report asks for tasks the build no longer
-  runs.
+- A narrowed build is for a local feed only. A published feed, its feed SBOM and
+  its CVE report come from a full build: the `:pn-avocado-distro` scope leaves
+  `avocado-cve-report` reading the full `AVOCADO_MULTIKERNEL_MC_RECIPES`, so in a
+  fresh build directory it fails on every alternate multiconfig that was not
+  built, and in a reused one it reads the `<mc>-rpms.txt` lists and pkgdata left
+  by an earlier full build.
 
 The wiring is pinned by `meta-avocado/tests/test_distro_narrowing.py`; the merge
 of a narrowed list by `meta-avocado-sbom/tests/test_multikernel_merge.py`.
