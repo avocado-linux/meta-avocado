@@ -1,0 +1,28 @@
+From: Martin Jansa <martin.jansa@gmail.com>
+Subject: [PATCH] rust: replace deprecated u8::max_value() with u8::MAX in qr_code
+
+Rust 1.99 deprecates the max_value() associated function and the qr_code
+crate builds with #![deny(warnings)], so rustc stops chromium's build at
+qr_code-v2/src/structured.rs:133.
+
+Same change as meta-browser 4029edf1 and the upstream crate commit
+7c2d4ccc4ce8a5aa33319f8927c84e5400b41684, rebased onto chromium's source
+root like the other qr_code patch in this directory.
+
+Upstream-Status: Backport [https://github.com/RCasatta/qr_code/commit/7c2d4ccc4ce8a5aa33319f8927c84e5400b41684]
+---
+ .../rust/chromium_crates_io/vendor/qr_code-v2/src/structured.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/third_party/rust/chromium_crates_io/vendor/qr_code-v2/src/structured.rs b/third_party/rust/chromium_crates_io/vendor/qr_code-v2/src/structured.rs
+--- a/third_party/rust/chromium_crates_io/vendor/qr_code-v2/src/structured.rs
++++ b/third_party/rust/chromium_crates_io/vendor/qr_code-v2/src/structured.rs
+@@ -130,7 +130,7 @@ impl TryFrom<Vec<u8>> for StructuredQr {
+             return Err(Structured(StructuredWrongEnc));
+         }
+ 
+-        let (length, from) = if value.len() < u8::max_value() as usize + 4 {
++        let (length, from) = if value.len() < u8::MAX as usize + 4 {
+             // 4 is header size, TODO recheck boundary
+             (value[3] as u16, 4usize)
+         } else {
