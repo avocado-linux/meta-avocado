@@ -80,7 +80,7 @@ repos:
   # unconditional bbappends/recipes that customize them (erlang, swupdate) or
   # always-on packages depend on them (fwup, cryptoauthlib in system-base).
   #
-  # meta-atmel's wrynose branch is Avocado-authored (upstream stops at nanbield)
+  # meta-atmel's wrynose port is Avocado-authored (upstream stops at nanbield)
   # and only its layer.conf was ported: several of its recipes still fail to
   # parse on wrynose (S = ${WORKDIR}, missing swig.inc). cryptoauthlib is the
   # only thing consumed, so every other recipe directory is masked below.
@@ -88,8 +88,14 @@ repos:
   meta-atmel:
     url: https://github.com/avocado-linux/vendor-meta-atmel
     path: meta-atmel
-    branch: wrynose
-    commit: 96d8723f2c0b858e1796c95653f7615d52db981e
+    # Upstream has no wrynose branch: plain upstream master plus Avocado's
+    # wrynose port, applied by kas from kas/patches/meta-atmel/master.
+    branch: master
+    commit: bb681017a39367e498765a5f2219718a54eb29e0
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/meta-atmel/master
     layers:
       .:
 
@@ -104,8 +110,12 @@ repos:
   meta-fwup:
     url: https://github.com/avocado-linux/vendor-meta-fwup.git
     path: meta-fwup
-    commit: 3a2397cf0a8a71895783c59c2a8e92dd96a24859
-    branch: wrynose-avocado
+    branch: wrynose
+    commit: b9150677df743aa9b160954c88be2e9019f9dd90
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/meta-fwup/wrynose
     layers:
       meta-fwup:
 

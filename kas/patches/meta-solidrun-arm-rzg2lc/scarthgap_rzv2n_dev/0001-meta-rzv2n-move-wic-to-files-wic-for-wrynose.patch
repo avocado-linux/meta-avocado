@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Mon, 9 Nov 2026 15:07:59 -0500
+Subject: [PATCH 1/2] meta-rzv2n: move wic/ to files/wic for wrynose
+
+OE-core wrynose's sanity check fails the build when a layer has a
+top-level wic/ directory; WKS search now uses files/wic.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ meta-rzv2n/{ => files}/wic/rz-image-bootpart-esd-pmic.wks  | 0
+ meta-rzv2n/{ => files}/wic/rz-image-bootpart-esd-sr.wks.in | 0
+ meta-rzv2n/{ => files}/wic/rz-image-bootpart-esd.wks       | 0
+ meta-rzv2n/{ => files}/wic/rz-image-bootpart-mmc.wks       | 0
+ meta-rzv2n/{ => files}/wic/rzv2n-sr-som-mmc.wks            | 0
+ 5 files changed, 0 insertions(+), 0 deletions(-)
+ rename meta-rzv2n/{ => files}/wic/rz-image-bootpart-esd-pmic.wks (100%)
+ rename meta-rzv2n/{ => files}/wic/rz-image-bootpart-esd-sr.wks.in (100%)
+ rename meta-rzv2n/{ => files}/wic/rz-image-bootpart-esd.wks (100%)
+ rename meta-rzv2n/{ => files}/wic/rz-image-bootpart-mmc.wks (100%)
+ rename meta-rzv2n/{ => files}/wic/rzv2n-sr-som-mmc.wks (100%)
+
+diff --git a/meta-rzv2n/wic/rz-image-bootpart-esd-pmic.wks b/meta-rzv2n/files/wic/rz-image-bootpart-esd-pmic.wks
+similarity index 100%
+rename from meta-rzv2n/wic/rz-image-bootpart-esd-pmic.wks
+rename to meta-rzv2n/files/wic/rz-image-bootpart-esd-pmic.wks
+diff --git a/meta-rzv2n/wic/rz-image-bootpart-esd-sr.wks.in b/meta-rzv2n/files/wic/rz-image-bootpart-esd-sr.wks.in
+similarity index 100%
+rename from meta-rzv2n/wic/rz-image-bootpart-esd-sr.wks.in
+rename to meta-rzv2n/files/wic/rz-image-bootpart-esd-sr.wks.in
+diff --git a/meta-rzv2n/wic/rz-image-bootpart-esd.wks b/meta-rzv2n/files/wic/rz-image-bootpart-esd.wks
+similarity index 100%
+rename from meta-rzv2n/wic/rz-image-bootpart-esd.wks
+rename to meta-rzv2n/files/wic/rz-image-bootpart-esd.wks
+diff --git a/meta-rzv2n/wic/rz-image-bootpart-mmc.wks b/meta-rzv2n/files/wic/rz-image-bootpart-mmc.wks
+similarity index 100%
+rename from meta-rzv2n/wic/rz-image-bootpart-mmc.wks
+rename to meta-rzv2n/files/wic/rz-image-bootpart-mmc.wks
+diff --git a/meta-rzv2n/wic/rzv2n-sr-som-mmc.wks b/meta-rzv2n/files/wic/rzv2n-sr-som-mmc.wks
+similarity index 100%
+rename from meta-rzv2n/wic/rzv2n-sr-som-mmc.wks
+rename to meta-rzv2n/files/wic/rzv2n-sr-som-mmc.wks
