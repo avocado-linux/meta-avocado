@@ -128,6 +128,49 @@ VAR_HARDWARE=$(cat /etc/avocado/var-hardware 2>/dev/null || echo auto)
 # Overridable only so the host test can drive the TPM paths without a TPM.
 TPM_DEV="${TPM_DEV:-/dev/tpm0}"
 
+# The PCRs the TPM2 keyslot is sealed to: AVOCADO_VAR_TPM2_PCRS in the
+# machine conf, substituted at install ("7" by default: the Secure Boot policy
+# the firmware measures on x86 and Jetson UEFI). Empty seals to the TPM alone,
+# for firmware that measures nothing into the TPM (Qualcomm's: there PCR 7
+# stays unextended and systemd-cryptenroll cannot build a policy on it). The
+# keyslot then binds /var to that TPM chip; what keeps a foreign OS from asking
+# it is verified boot, not the PCRs. An unsubstituted placeholder (the host
+# test runs the raw script) means the default.
+TPM2_PCRS='@AVOCADO_VAR_TPM2_PCRS@'
+case "$TPM2_PCRS" in
+  @*@) TPM2_PCRS=7 ;;
+esac
+case "$TPM2_PCRS" in
+  *[!0-9+]*)
+    echo "cryptsetup-var: invalid AVOCADO_VAR_TPM2_PCRS '$TPM2_PCRS' (digits joined by +, or empty)" >&2
+    exit 1
+    ;;
+esac
+TPM2_POLICY="PCR ${TPM2_PCRS}"
+[ -n "$TPM2_PCRS" ] || TPM2_POLICY="no PCRs, TPM-bound"
+
+# Size of each LUKS2 metadata copy (cryptsetup --luks2-metadata-size), from
+# AVOCADO_VAR_LUKS2_METADATA_SIZE in the machine conf, applied only when the
+# container is created (format or in-place encrypt). Empty keeps cryptsetup's
+# 16 KiB, whose ~12 KiB JSON area holds every keyslot and token. A hardware key
+# backend whose blob is larger (QCS6490's QTEE backend stores the TA's
+# encrypted storage, ~24 KiB of base64) needs a machine to raise it; a
+# container made before that keeps its
+# header, and its hardware token import then fails like any other enrolment
+# failure (degraded under auto, refused under an explicit mode).
+LUKS2_METADATA_SIZE='@AVOCADO_VAR_LUKS2_METADATA_SIZE@'
+case "$LUKS2_METADATA_SIZE" in
+  @*@) LUKS2_METADATA_SIZE= ;;
+esac
+case "$LUKS2_METADATA_SIZE" in
+  '' | 16k | 32k | 64k | 128k | 256k | 512k | 1m | 2m | 4m) ;;
+  *)
+    echo "cryptsetup-var: invalid AVOCADO_VAR_LUKS2_METADATA_SIZE '$LUKS2_METADATA_SIZE' (16k..4m, a power of two)" >&2
+    exit 1
+    ;;
+esac
+METADATA_OPT=${LUKS2_METADATA_SIZE:+--luks2-metadata-size $LUKS2_METADATA_SIZE}
+
 # An explicit var.hardware=caam|tpm2 is a promise that /var is reachable only
 # through that engine's keyslot. Wherever the promise cannot be kept, leaving
 # the boot on the derived key is precisely the fallback the mode exists to
@@ -316,6 +359,7 @@ write_posture() {
     echo "VAR_RECOVERY=${_recovery}"
     echo "VAR_UNLOCK_METHOD=${VAR_UNLOCK_METHOD}"
     echo "VAR_TPM2_TOKEN=${_tpm2_token}"
+    echo "VAR_TPM2_PCRS=${TPM2_PCRS:-none}"
     echo "VAR_TPM_DEVICE=${_tpm_dev}"
     echo "VAR_HWKEY_TOKEN=${_hwkey_token}"
     echo "VAR_HWKEY_BACKEND=${_hwkey_backend}"
@@ -530,15 +574,15 @@ ensure_tpm2_enroll() {
     return 0
   fi
 
-  echo "cryptsetup-var: enrolling TPM2 keyslot (PCR 7)"
+  echo "cryptsetup-var: enrolling TPM2 keyslot (${TPM2_POLICY})"
   # --unlock-key-file is required: without it systemd-cryptenroll prompts for a
   # passphrase and blocks forever in the initrd (no controlling tty), and the
   # raw binary key cannot pass through $PASSWORD (which cannot carry NULs).
   if systemd-cryptenroll --unlock-key-file="$KEY_FILE" \
-    --tpm2-device=auto --tpm2-pcrs=7 "$VAR_DEV"; then
-    echo "cryptsetup-var: TPM2 PCR-7 keyslot enrolled"
+    --tpm2-device=auto --tpm2-pcrs="$TPM2_PCRS" "$VAR_DEV"; then
+    echo "cryptsetup-var: TPM2 keyslot enrolled (${TPM2_POLICY})"
   else
-    degrade_or_fail tpm2 "the TPM2 PCR-7 enrol failed (firmware measured boot may be unavailable)"
+    degrade_or_fail tpm2 "the TPM2 enrol failed (${TPM2_POLICY}; firmware measured boot may be unavailable - see AVOCADO_VAR_TPM2_PCRS)"
   fi
   return 0
 }
@@ -680,13 +724,14 @@ encrypt_in_place() {
   fi
   echo "cryptsetup-var: first boot - encrypting existing $fstype on $VAR_DEV in place${size_opt:+ ($size_opt)}"
   echo "cryptsetup-var: ${work_mib} MiB to convert - one-time migration, resumes after a power cut${progress_opt:+, progress every 30 s}"
-  # shellcheck disable=SC2086 # size_opt / progress_opt are two words on purpose
+  # shellcheck disable=SC2086 # size_opt / progress_opt / METADATA_OPT are two words on purpose
   cryptsetup reencrypt --encrypt \
     --type luks2 \
     --cipher aes-xts-plain64 \
     --key-size 512 \
     --hash sha256 \
     --reduce-device-size 32M \
+    $METADATA_OPT \
     $size_opt \
     $progress_opt \
     --key-file "$KEY_FILE" \
@@ -714,11 +759,14 @@ cryptsetup isLuks "$VAR_DEV" 2>/dev/null || {
     encrypt_in_place "$existing_fs"
   else
     echo "cryptsetup-var: first boot - formatting $VAR_DEV as LUKS2"
+    # METADATA_OPT is a flag and its value, or nothing.
+    # shellcheck disable=SC2086
     cryptsetup luksFormat \
       --type luks2 \
       --cipher aes-xts-plain64 \
       --key-size 512 \
       --hash sha256 \
+      $METADATA_OPT \
       --key-file "$KEY_FILE" \
       --batch-mode \
       "$VAR_DEV"

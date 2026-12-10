@@ -47,6 +47,24 @@ cp "$rootfs_file" system.img
 echo "Injecting runtime /var as $var_name"
 cp "$var_file" "$var_name"
 
+# 3b. rootfs dm-verity hash tree, on layouts that carry per-slot hash
+#     partitions (images.rootfs_hash in the manifest; the partition XML names
+#     the file for the provisioned slot). avocado-cli writes the tree when
+#     rootfs.image.verity is on; with it off the feed's zero placeholder of the
+#     same name stands in, and the UKI boots root= directly.
+rootfs_hash_name=$(jq -r '.storage_devices.rootdisk.images.rootfs_hash // empty' "$AVOCADO_STONE_MANIFEST")
+if [ -n "$rootfs_hash_name" ]; then
+  rootfs_hash_file="${AVOCADO_STONE_DATA_DIR}/${rootfs_hash_name}"
+  [ -f "$rootfs_hash_file" ] || rootfs_hash_file="${AVOCADO_STONE_DATA_DIR}/images/${rootfs_hash_name}"
+  [ -f "$rootfs_hash_file" ] || {
+    echo "ERROR: manifest declares images.rootfs_hash as '$rootfs_hash_name' but no such file" >&2
+    echo "       under ${AVOCADO_STONE_DATA_DIR}[/images]." >&2
+    exit 1
+  }
+  echo "Injecting rootfs hash tree as $rootfs_hash_name"
+  cp "$rootfs_hash_file" "$rootfs_hash_name"
+fi
+
 # 4. Inject the ESP that the avocado-build hook rebuilt around the pinned
 #    kernel. The UKI is not rebuilt here any more -- it has to happen at build
 #    time, because an artifact only becomes OTA-updatable and uploadable if it

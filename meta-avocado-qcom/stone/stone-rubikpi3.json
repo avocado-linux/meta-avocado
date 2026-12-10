@@ -23,6 +23,7 @@
       "images": {
         "bootfiles": "avocado-image-rootfs-rubikpi3.bootfiles.tar.gz",
         "rootfs": "avocado-image-rootfs-rubikpi3.erofs-lz4",
+        "rootfs_hash": "avocado-image-rootfs-rubikpi3.verity",
         "var": "avocado-image-var-rubikpi3.btrfs",
         "initramfs": "avocado-image-initramfs-rubikpi3.cpio.zst",
         "efi": {
@@ -57,6 +58,13 @@
         "slot_partitions": [
           "system_a",
           "system_b"
+        ]
+      },
+      "rootfs_hash": {
+        "image_key": "rootfs_hash",
+        "slot_partitions": [
+          "system_hash_a",
+          "system_hash_b"
         ]
       },
       "uki_a": {

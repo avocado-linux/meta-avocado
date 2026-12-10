@@ -50,6 +50,27 @@ QCOM_XBL_CONFIG_VARIANT = "kvm"
 QCOM_BOOTIMG_ROOTFS = "/dev/disk/by-partlabel/system_a"
 AVOCADO_VAR_PART_DEV = "/dev/disk/by-partlabel/avocado"
 
+# encrypted-var: LUKS2 /var through the shared cryptsetup-var, keyed by the
+# shared default var-key.sh (Argon2id over /sys/devices/soc0/serial_number,
+# which Qualcomm's socinfo driver exposes). Declaring builds the tooling (dm-crypt
+# in the kernel via avocado-linux-qcom.inc, cryptsetup-var in the initramfs);
+# a runtime turns it on with avocado.yaml var.encrypt. No hardware keyslot yet:
+# boards with a discrete TPM add tpm2 in their own conf once the TPM is
+# reachable from the initramfs. See docs/security-capabilities.md.
+AVOCADO_SECURITY_CAPABILITIES ?= "encrypted-var"
+# A 64 KiB LUKS2 metadata copy instead of cryptsetup's 16 KiB. The header size
+# is fixed when /var is first encrypted and no update can grow it, and the QTEE
+# hardware keyslot planned for these boards keeps a ~24 KiB blob in it - more
+# than the ~12 KiB JSON area of the default, which every keyslot and token
+# shares. Set from the first encrypted device on, so every one of them can
+# take that keyslot by OTA. Costs 96 KiB of the header's 32 MiB.
+AVOCADO_VAR_LUKS2_METADATA_SIZE = "64k"
+# Qualcomm's boot firmware measures nothing into a TPM (no EFI TCG2), so PCR 7
+# never moves and a PCR-7 policy cannot be built: a board with a TPM seals the
+# /var keyslot to the TPM alone. Verified boot is what keeps a foreign OS from
+# asking that TPM for it.
+AVOCADO_VAR_TPM2_PCRS = ""
+
 # The SoC's debug UART, wired out on every board so far.
 CONSOLE_CMDLINE ?= "console=ttyMSM0,115200n8 earlycon"
 SERIAL_CONSOLES ?= "115200;ttyMSM0"
