@@ -32,7 +32,16 @@ S = "${UNPACKDIR}"
 # -d /var/lib/tpm -s /bin/false -g tss tss"), and the TPM device udev rules name
 # that user and group.
 #
-# devtool-debt: sshd and tss are hand-copied here rather than the clobber being fixed.
+# The debug group is the same case for a group alone: the Tegra BSP's tegra-configs-udev
+# declares GROUPADD_PARAM = "--system debug" and ships /etc/udev/rules.d/99-tegra-devices.rules,
+# whose GROUP="debug" lines name it. The group file shipped here had no such group, so udevd
+# could not resolve it when it parsed the rules: every boot, and every udev reload that a
+# deploy does, logged "Failed to resolve group 'debug'" and left the GPU debug nodes
+# root:root, although /etc/group held the group later. The gid is 985, the one the group
+# took on the robot where this was seen, so nodes and files keep their owner. A group
+# listed here is left alone by sysusers.
+#
+# devtool-debt: sshd, tss and debug are hand-copied here rather than the clobber being fixed.
 # Ceiling: exactly the packages whose users someone has noticed and transcribed.
 # Upgrade trigger: a third package needs a useradd-created system account, or
 # any account here drifts from the USERADD_PARAM it mirrors. The second one, tss,
