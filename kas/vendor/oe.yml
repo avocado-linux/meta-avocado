@@ -15,70 +15,32 @@ repos:
   bitbake:
     url: https://github.com/avocado-linux/vendor-bitbake
     path: bitbake
-    # race-review-fixes = 2.8-avocado + mkdirhier EEXIST/ESTALE retries and the
-    # asyncrpc client connect/handshake budgets - cold-review fixes for the
-    # cross-node build race (a stalled hashserv/prserv connect no longer wedges
-    # the client).
-    #
-    # Rebased onto the current 2.8-avocado tip for this merge. The branch had
-    # been cut from an older base, so pinning it while scarthgap moved forward
-    # would have dropped eleven commits that landed on 2.8-avocado in the
-    # meantime - among them the fetch2 deb/ipk member-name and striplevel
-    # validation, the shallow-ref quoting, RPM --no-absolute-filenames, and the
-    # hashserv unihash validation. Keeping the race fixes is not worth losing
-    # those, so the branch moved rather than the pin.
-    #
-    # Pinned at the branch tip, not two commits behind it. The earlier pin
-    # (81d1e0e9) predated both fixes the paragraph above describes:
-    #
-    #   f06288b4  mkdirhier: never report success without a directory. At
-    #             81d1e0e9 the spent-retry EEXIST path is a bare `return`, so
-    #             mkdirhier reports success with nothing at the path - strictly
-    #             worse than the scarthgap it replaces, which raises.
-    #   7fcf96b2  asyncrpc: bound retries by wall clock. At 81d1e0e9 there is no
-    #             wall-clock bound at all, so the "no longer wedges the client"
-    #             claim above was not true of the pinned tree: a live-but-blocked
-    #             server bills the request budget instead. It also had
-    #             MAX_CONNECT_RETRIES = 1 with no backoff, giving up on a
-    #             hashserv restart faster than upstream's 4-attempt loop.
-    #
-    # Pinned to a tag, not to the branch. This used to name
-    # branch: "race-review-fixes", which the fork rebases by policy: on the next
-    # rebase the SHA leaves the branch and kas raises RepoRefError. That much is
-    # loud, but the pre-rebase tip is not on the remote, so once it is
-    # garbage-collected no build pinned to it can be reconstructed at all.
-    #
-    # The tag is a ref, so it cannot be collected, and kas checks that it points
-    # at the commit below - the pair asserts what a branch name could not.
-    #
-    # Still not the end state. These 14 commits belong on 2.8-avocado, which
-    # every other consumer already tracks; the tag makes the interim pin
-    # reproducible rather than making the fork layout right.
-    tag: avocado-2.8-race-review
-    commit: 7fcf96b2e00e7e41c036a4265820c2b4ef95bfa3
+    # Plain upstream 2.8 plus Avocado's changes, applied by kas from
+    # kas/patches/bitbake/2.8: the cross-node build race fixes (mkdirhier
+    # EEXIST/ESTALE retries, bounded asyncrpc connects and retries) and the
+    # fetch2/git LFS subdirectory detection. The tree is identical to the
+    # former pin, tag avocado-2.8-race-review (7fcf96b2e0).
+    branch: "2.8"
+    commit: 0880963fea4d91a034e4a6e007d23f98658ab986
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/bitbake/2.8
     layers:
       .: disabled
 
   openembedded-core:
     url: https://github.com/avocado-linux/vendor-openembedded-core
     path: openembedded-core
-    # Repinned to the current scarthgap-avocado tip, rebased onto upstream
-    # scarthgap c9b000059a. That base carries the improve_kernel_cve_report.py
-    # fixes (aff05d8a23, ff8709c6ea) the kernel CVE filter needs. The previous
-    # pin, 18263a00da0, is kept reachable by the tag
-    # avocado-keep/scarthgap-avocado/20261028-18263a00da.
-    #
-    # An earlier pin, 06b1c4f636f, was orphaned when the vendor update script
-    # rebased this branch on 2026-08-27, and `kas dump` then failed from a clean
-    # checkout with "Needed a single revision" - a hard stop, not a warning,
-    # because no remote ref reached the commit any more.
-    #
-    # Expect this to recur. Rebasing avocado-<upstream> branches on vendor
-    # update is deliberate - it stops stale forks accumulating - so any SHA
-    # pinned here has a shelf life measured in vendor updates. Bumping it is the
-    # accepted cost until that refresh is automated; the failure is at least
-    # loud when it happens.
-    branch: scarthgap-avocado
-    commit: 5a49e289bc69dac85977982128323051676e511d
+    # Upstream scarthgap c9b000059a (it carries the improve_kernel_cve_report.py
+    # fixes, aff05d8a23 and ff8709c6ea, that the kernel CVE filter needs) plus
+    # Avocado's changes, applied by kas from kas/patches/openembedded-core.
+    # The tree is identical to the former scarthgap-avocado pin 5a49e289bc.
+    branch: scarthgap
+    commit: c9b000059a37241c5b97426f0aadc012b13bd20f
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/openembedded-core/scarthgap
     layers:
       meta:

@@ -56,3 +56,6 @@ def revision_tag(path):
     count = (_git(path, "rev-list", "--count", "HEAD") or "").strip() if shallow == "false" else ""
 
     return "%s.g%s%s" % (count if count.isdigit() else "0", rev[:8], ".dirty" if status.strip() else "")
+
+# Submodule importing _git from here; loaded last so _git exists.
+from avocado_distro import kas_patches  # noqa: E402,F401

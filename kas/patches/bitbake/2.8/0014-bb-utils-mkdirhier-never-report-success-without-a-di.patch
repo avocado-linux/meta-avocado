@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Tue, 4 Aug 2026 16:04:44 -0600
+Subject: [PATCH 14/15] bb/utils: mkdirhier: never report success without a
+ directory
+
+The EEXIST retry loop ended in a bare `return` once its attempts were
+spent, so mkdirhier could report success with nothing at the path. That
+breaks the mkdir -p postcondition every caller depends on, and it needs no
+NFS to reach: mkdir(2) returns EEXIST for a symlink regardless of its
+target, and os.stat() follows the link and fails with ENOENT, so a dangling
+symlink drives the loop to exhaustion. Measured against a dangling link,
+upstream raises FileExistsError immediately while this returned OK after
+1.00s with no directory created - a regression against the code being
+vendored, not merely a missed edge case.
+
+os.lstat() is what separates the two causes the stat cannot. It does not
+follow the link, so it still succeeds when something is at the path but
+unresolvable, which is permanent and must raise at once; when nothing is
+there at all it fails too, which is the transient stale-view or
+concurrent-rmdir case the retry exists for. With the retries spent and
+still nothing present, raise the server's EEXIST rather than returning,
+matching what upstream does in that state.
+
+Also corrects the comment above it. It justified os.stat() over
+os.path.isdir() by claiming a "fresh stat" is more current; isdir() is
+os.stat() plus S_ISDIR against the same attribute cache, so there is no
+freshness to gain. The real and still-valid reason is that isdir()
+collapses every OSError into False, conflating "not a directory" with "the
+stat failed with ESTALE" - which need opposite handling here.
+
+Adds the mkdirhier coverage neither this branch nor upstream had, including
+the dangling-symlink case, a symlink that does resolve to a directory (so
+the new check cannot over-reject), and the plain file and unexpanded
+variable paths. Reverting the fix fails the dangling-symlink test.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/tests/utils.py | 51 +++++++++++++++++++++++++++++++++++++++++++
+ lib/bb/utils.py       | 50 +++++++++++++++++++++++++++---------------
+ 2 files changed, 84 insertions(+), 17 deletions(-)
+
+diff --git a/lib/bb/tests/utils.py b/lib/bb/tests/utils.py
+index c363f62d..7f83cb8b 100644
+--- a/lib/bb/tests/utils.py
++++ b/lib/bb/tests/utils.py
+@@ -684,3 +684,54 @@ class EnvironmentTests(unittest.TestCase):
+         self.assertIn("A", os.environ)
+         self.assertEqual(os.environ["A"], "this is A")
+         self.assertNotIn("B", os.environ)
++
++
++class MkdirHier(unittest.TestCase):
++    def setUp(self):
++        self.tmpdir = tempfile.mkdtemp(prefix='bitbake-mkdirhier-')
++        self.addCleanup(bb.utils.prunedir, self.tmpdir)
++
++    def test_creates_missing_tree(self):
++        target = os.path.join(self.tmpdir, 'a', 'b', 'c')
++        bb.utils.mkdirhier(target)
++        self.assertTrue(os.path.isdir(target))
++
++    def test_existing_directory_is_not_an_error(self):
++        target = os.path.join(self.tmpdir, 'already')
++        os.mkdir(target)
++        bb.utils.mkdirhier(target)
++        self.assertTrue(os.path.isdir(target))
++
++    def test_existing_file_raises(self):
++        target = os.path.join(self.tmpdir, 'a-file')
++        with open(target, 'w'):
++            pass
++        with self.assertRaises(OSError):
++            bb.utils.mkdirhier(target)
++        self.assertFalse(os.path.isdir(target))
++
++    def test_dangling_symlink_raises_rather_than_reporting_success(self):
++        # mkdir(2) returns EEXIST for a symlink whether or not its target
++        # exists, and os.stat() follows the link and fails with ENOENT. Reporting
++        # success here would break the mkdir -p postcondition every caller
++        # relies on, with no NFS involved at all.
++        target = os.path.join(self.tmpdir, 'dangling')
++        os.symlink(os.path.join(self.tmpdir, 'no-such-target'), target)
++        with self.assertRaises(OSError):
++            bb.utils.mkdirhier(target)
++        self.assertFalse(os.path.isdir(target))
++
++    def test_symlink_to_directory_is_accepted(self):
++        # A symlink that does resolve to a directory satisfies the
++        # postcondition, so it must not be swept up by the dangling-link check.
++        real = os.path.join(self.tmpdir, 'real')
++        os.mkdir(real)
++        link = os.path.join(self.tmpdir, 'link')
++        os.symlink(real, link)
++        bb.utils.mkdirhier(link)
++        self.assertTrue(os.path.isdir(link))
++
++    def test_unexpanded_variable_is_fatal(self):
++        # bb.fatal() raises BBHandledException, not SystemExit.
++        with self.assertRaises(bb.BBHandledException):
++            bb.utils.mkdirhier(os.path.join(self.tmpdir, '${FOO}', 'x'))
+diff --git a/lib/bb/utils.py b/lib/bb/utils.py
+index f03d1488..9febac4f 100644
+--- a/lib/bb/utils.py
++++ b/lib/bb/utils.py
+@@ -774,30 +774,46 @@ def mkdirhier(directory):
+             return
+         except OSError as e:
+             if e.errno == errno.EEXIST:
+-                # EEXIST: something already occupies the path. The local
+-                # negative-dentry/attribute cache can lag the server after
+-                # another build node creates this shard directory, so a plain
+-                # os.path.isdir() spuriously reports it absent right after the
+-                # server returns EEXIST. Re-raise only when a fresh stat
+-                # positively shows a non-directory.
++                # EEXIST: something already occupies the path. os.stat() is used
++                # rather than os.path.isdir() because isdir() collapses every
++                # OSError into False, so it cannot distinguish "the path is not a
++                # directory" from "the stat itself failed with ESTALE" - and on a
++                # shared cache those need opposite handling. (isdir() is itself
++                # os.stat() plus S_ISDIR, so this buys error visibility, not a
++                # fresher view of the filesystem.)
+                 try:
+                     st = os.stat(directory)
+                 except OSError as stat_err:
+                     if stat_err.errno in (errno.ENOENT, errno.ESTALE):
+-                        # Two different situations land here and the stat cannot
+-                        # tell them apart: a stale client-side view of a
+-                        # directory the server really has, or a genuine
+-                        # concurrent rmdir that removed it after the EEXIST.
+-                        # Retrying resolves both - the stale view settles, or the
+-                        # next makedirs re-creates the vanished directory - so
+-                        # keep looping instead of returning with no directory
+-                        # present and breaking the mkdir -p postcondition. Only
+-                        # once the retries are spent do we fall back to trusting
+-                        # the server's EEXIST.
++                        # The server said something is here, but stat cannot
++                        # resolve it. Two causes needing opposite responses:
++                        #
++                        #  - A symlink whose target is missing. mkdir(2) returns
++                        #    EEXIST for a symlink regardless of its target, and
++                        #    stat() follows the link and fails. Permanent, and
++                        #    reachable with no NFS at all, so retrying only delays
++                        #    the failure. os.lstat() does not follow the link, so
++                        #    it still succeeds - that is what separates the cases.
++                        #  - A stale client view of a directory the server has, or
++                        #    a concurrent rmdir that removed it after the EEXIST.
++                        #    Nothing is at the path, so lstat fails too, and
++                        #    retrying lets the view settle or the next makedirs
++                        #    re-create it.
++                        try:
++                            os.lstat(directory)
++                        except OSError:
++                            pass
++                        else:
++                            raise e
+                         if not last_attempt:
+                             time.sleep(0.1 * (attempt + 1))
+                             continue
+-                        return
++                        # Retries spent with still nothing at the path. Raise
++                        # rather than return: mkdirhier must never report success
++                        # without a directory present, which is the postcondition
++                        # every caller relies on. Upstream raises here too (its
++                        # isdir() check is False in this state).
++                        raise e
+                     raise
+                 if not stat.S_ISDIR(st.st_mode):
+                     raise e

@@ -47,6 +47,10 @@ AVOCADO_LAYER_REV := "${@avocado_distro.revision_tag(d.getVar('AVOCADO_LAYER_DIR
 DISTRO_VERSION := "${@d.getVar('DISTRO_VERSION') or '${AVOCADO_RELEASE_YEAR}.0+${AVOCADO_LAYER_REV}'}"
 BUILD_ID := "${@d.getVar('BUILD_ID') or '${AVOCADO_LAYER_REV}'}"
 
+# Vendored layers are plain upstream + kas patch series; name their revision
+# host-independently and fail the parse when a series is not applied.
+INHERIT += "avocado-kas-patches"
+
 SDK_VENDOR = "-avocadosdk"
 SDK_VERSION := "${@'${DISTRO_VERSION}'.replace('snapshot-${METADATA_REVISION}','snapshot')}"
 SDK_VERSION[vardepvalue] = "${SDK_VERSION}"
