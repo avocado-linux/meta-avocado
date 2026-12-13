@@ -49,8 +49,10 @@ halves in one meta-avocado commit, and nothing on the mirrors is ever rewritten.
 - `meta-avocado/tests/test_kas_patches.py`: every `.patch` is listed in its `series`.
 - The `avocado-kas-patches` class, at parse: kas only warns, and skips patching,
   when a layer checkout has local changes. The class compares the commits kas made on
-  each patched layer with its `series` and stops the parse when they differ. Local
-  edits on top of a fully patched layer only warn.
+  each patched layer with its `series` and stops the parse when they differ. Only
+  kas commits whose patch file is under `kas/patches/<repo path>/<series>/` count,
+  so a product kas file can add its own `patches:` to the same layer. Local edits
+  and local commits on top of a fully patched layer only warn.
 - The same class sets oe-core's `METADATA_REVISION` to
   `<upstream commit>+avocado.<tree>`. kas's patch commits embed the build directory
   in their message, so the raw HEAD would differ per build directory and name a

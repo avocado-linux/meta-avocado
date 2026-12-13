@@ -106,6 +106,55 @@ class KasPatches(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(len(warnings), 1)
 
+    def kas_apply_product(self, where, name):
+        """A product kas file's own patch on the same layer, from another repo."""
+        with open(os.path.join(where, "f"), "a") as f:
+            f.write(name + "\n")
+        git(where, "commit", "-qam",
+            "kas: product\n\npatch /build/product/kas/patches/%s applied by kas" % name,
+            email=kp.KAS_EMAIL, name="kas", date="2026-02-01T00:00:00Z")
+
+    def test_check_warns_on_local_commit_over_patches(self):
+        a = os.path.join(self.tmp, "a")
+        base = self.upstream(a)
+        self.kas_apply(a, "/b", ["0001-a.patch", "0002-b.patch"])
+        with open(os.path.join(a, "f"), "a") as f:
+            f.write("dev\n")
+        git(a, "commit", "-qam", "dev fix")
+        problems, warnings = kp.check(self.patches, {"oe": a})
+        self.assertEqual(problems, [])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("1 local commit", warnings[0])
+        self.assertTrue(kp.revision(a, "x").startswith(base + "+avocado."))
+
+    def test_check_fails_on_local_commit_without_patches(self):
+        a = os.path.join(self.tmp, "a")
+        self.upstream(a)
+        with open(os.path.join(a, "f"), "a") as f:
+            f.write("dev\n")
+        git(a, "commit", "-qam", "dev fix")
+        problems, _ = kp.check(self.patches, {"oe": a})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("nothing", problems[0])
+
+    def test_check_ignores_product_patches_on_the_same_layer(self):
+        for where, before in (("before", True), ("after", False)):
+            a = os.path.join(self.tmp, where)
+            self.upstream(a)
+            if before:
+                self.kas_apply_product(a, "0001-product.patch")
+            self.kas_apply(a, "/b", ["0001-a.patch", "0002-b.patch"])
+            if not before:
+                self.kas_apply_product(a, "0001-product.patch")
+            self.assertEqual(kp.check(self.patches, {"oe": a}), ([], []), where)
+
+    def test_check_fails_when_only_product_patches_applied(self):
+        a = os.path.join(self.tmp, "a")
+        self.upstream(a)
+        self.kas_apply_product(a, "0001-a.patch")
+        problems, _ = kp.check(self.patches, {"oe": a})
+        self.assertEqual(len(problems), 1)
+
     def test_repo_not_in_build_is_ignored(self):
         self.assertEqual(kp.check(self.patches, {}), ([], []))
 
