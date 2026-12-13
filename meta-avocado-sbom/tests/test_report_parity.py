@@ -75,7 +75,8 @@ class JetsonTests(unittest.TestCase):
                   issue("CVE-2026-2"), issue("CVE-2026-4")),
             # One per build, the same CVEs in each: they share product and
             # statements, or the feed document left them out.
-            entry(OOT, "39.2.1", issue("CVE-2026-7")),
+            dict(entry(OOT, "39.2.1", issue("CVE-2026-7")),
+                 cpes=["cpe:2.3:a:nvidia:jetson_linux:39.2.1:*:*:*:*:*:*:*"]),
             entry("jetson-l4t:" + OOT, "39.2.1", issue("CVE-2026-7")),
             entry("jetson-rt:" + OOT, "39.2.1", issue("CVE-2026-7")),
             entry("jetson-l4t-rt:" + OOT, "39.2.1", issue("CVE-2026-7")),
@@ -786,7 +787,11 @@ class SchemaTests(unittest.TestCase):
 
     def test_the_reports_are_valid(self):
         import jsonschema
-        for doc in self.reports():
+        reports = self.reports()
+        first = round_trip(next(reports), self.root)
+        self.assertIn("cpes", first["builds"][OOT])
+        jsonschema.validate(first, self.schema)
+        for doc in reports:
             jsonschema.validate(round_trip(doc, self.root), self.schema)
 
     def test_coverage_counts_are_optional(self):
@@ -817,6 +822,10 @@ class SchemaTests(unittest.TestCase):
             lambda d: d["counts"].update(unscanned_packages=-1),
             lambda d: d["builds"][OOT]["coverage_counts"].update(no_identifier_packages=-1),
             lambda d: d["builds"][OOT].pop("version_keys"),
+            lambda d: d["builds"][OOT].update(cpes="cpe"),
+            lambda d: d["builds"][OOT].update(cpes=[]),
+            lambda d: d["builds"][OOT].update(cpes=[""]),
+            lambda d: d["builds"][OOT].update(cpes=["cpe", "cpe"]),
         ]
         for n, mutate in enumerate(cases):
             with self.subTest(case=n):
