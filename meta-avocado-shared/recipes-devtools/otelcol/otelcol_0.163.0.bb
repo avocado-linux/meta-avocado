@@ -30,7 +30,13 @@ require ${BPN}-go-mods.inc
 GO_IMPORT = "github.com/avocado-linux/otelcol"
 GO_INSTALL = "${GO_IMPORT}"
 GO_LINKSHARED = ""
-GOBUILDFLAGS:append = " -tags=grpcnotrace"
+GOBUILDFLAGS:append = " -tags=grpcnotrace -buildvcs=false"
+
+# The gomod fetcher doesn't keep module mtimes, so the default epoch (newest
+# unpacked file) follows the build clock and every repackage changes the RPM
+# header. SOURCE_DATE_EPOCH is outside the task hashes, so PR moves with it.
+SOURCE_DATE_EPOCH = "1302044400"
+PR = "r1"
 
 inherit go-mod go-mod-update-modules
 

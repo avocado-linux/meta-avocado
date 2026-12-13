@@ -80,14 +80,17 @@ do_deploy_fixup[nostamp] = "1"
 #
 # system.img and the /var image are absent by design: avocado-cli builds the
 # runtime pair (extensions applied, users configured) and
-# stone-provision-ufs.sh injects them at provision time.
+# stone-provision-ufs.sh injects them at provision time. The rootfs dm-verity
+# tree (avocado-image-rootfs-<machine>.verity, on layouts with hash
+# partitions) is the same: provisioning injects the runtime's tree, or the
+# placeholder avocado-img-ufs ships.
 qcom_check_rawprogram_payloads() {
     missing=""
     for rawpg in rawprogram[0-9].xml; do
         [ -f "$rawpg" ] || continue
         for required in $(sed -n 's/.*filename="\([^"]*\)".*/\1/p' "$rawpg" | sort -u); do
             case "$required" in
-                ""|system.img|avocado-image-var-*) continue ;;
+                ""|system.img|avocado-image-var-*|avocado-image-rootfs-*.verity) continue ;;
             esac
             if [ ! -f "$required" ]; then
                 case " $missing " in

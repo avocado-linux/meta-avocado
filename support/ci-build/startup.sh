@@ -68,7 +68,7 @@ if [[ "${UNITTEST:-}" == '' ]]; then
   # loading a .env from the root of the service is part of the actions/runner logic
   shopt -s dotglob
   # use cp instead of mv to avoid issues when src and dst are on different devices
-  cp -r "$RUNNER_ASSETS_DIR"/* "$RUNNER_HOME"/
+  cp -R "$RUNNER_ASSETS_DIR"/* "$RUNNER_HOME"/
   shopt -u dotglob
 fi
 

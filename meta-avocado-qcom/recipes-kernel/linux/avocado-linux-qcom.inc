@@ -8,6 +8,11 @@ SRC_URI += " \
     file://avocado-core.cfg \
     file://avocado-extra.cfg \
 "
+
+# Device classes customers plug in (USB serial, CAN, container networking,
+# input, USB audio, Bluetooth, USB Ethernet), as modules. Checked against this
+# kernel's defconfig: no option it builds in is demoted.
+require recipes-kernel/linux/avocado-device-classes-kernel.inc
 SRC_URI:append:rubikpi3 = " file://rubikpi3-wifi.cfg file://rubikpi3-thermal.cfg file://qcs6490-thundercomm-rubikpi3.dts"
 
 # rb3gen2: disable the broken USB-C DP altmode output (mdss_dp @ae90000). Its
@@ -25,6 +30,15 @@ SRC_URI:append:rb3gen2 = " file://qcs6490-rb3gen2-dp-disable.dtso"
 
 # linux-qcom merges every file://*.cfg through find_cfgs() in its
 # do_configure:prepend, so the fragments need no wiring beyond SRC_URI.
+
+# dm-crypt/dm-verity capability (the shared fragments every Avocado vendor
+# kernel carries). Unconditional, like the NXP and Jetson kernels: see
+# avocado-security-kernel.inc for why capability is not gated on a
+# DISTRO_FEATURE. linux-qcom is not linux-yocto, so its =y lines take (no
+# kern-tools MODULE_OR_Y override): the initrd unlock needs no dm modules.
+require recipes-kernel/linux/avocado-security-kernel.inc
+# + the SoC serial the shared /var key derivation reads (qcom-security.cfg).
+SRC_URI += " file://qcom-security.cfg"
 
 # RUBIK Pi 3 board dts: mainline arch/arm64/boot/dts/qcom/
 # qcs6490-thundercomm-rubikpi3.dts as first merged (f055a39f68, Jan 2026),

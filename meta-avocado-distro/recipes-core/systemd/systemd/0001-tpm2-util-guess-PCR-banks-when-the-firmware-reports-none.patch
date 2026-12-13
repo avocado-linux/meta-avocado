@@ -1,0 +1,46 @@
+From: Justin Schneck <j.schneck@peridio.com>
+Subject: [PATCH] tpm2-util: guess the PCR bank when the firmware reports none
+
+systemd-boot sets LoaderTpm2ActivePcrBanks to 0 when the firmware has no
+TCG2 protocol. tpm2_get_best_pcr_bank() treated 0 as "the firmware uses
+neither SHA1 nor SHA256" and failed with EOPNOTSUPP, so on firmware
+without measured boot (Qualcomm QCS6490 UEFI) a discrete TPM the OS
+drives cannot unseal anything systemd sealed, even with no PCRs in the
+policy: systemd-cryptenroll enrols the keyslot, and every later unlock
+fails with "Firmware reports neither SHA1 nor SHA256 PCR banks, cannot
+operate."
+
+Treat 0 like an unset variable and fall back to the guesswork over the
+TPM's own banks.
+
+Upstream-Status: Pending
+
+---
+--- a/src/shared/tpm2-util.c	2026-12-05 21:56:53.721907474 -0500
++++ b/src/shared/tpm2-util.c	2026-12-05 21:56:53.732396286 -0500
+@@ -2709,6 +2709,12 @@
+                 log_debug("Boot loader didn't set the LoaderTpm2ActivePcrBanks EFI variable or EFI support is unavailable, we have to guess the used PCR banks.");
+         } else if (efi_banks == UINT32_MAX)
+                 log_debug("Boot loader set the LoaderTpm2ActivePcrBanks EFI variable to indicate that the GetActivePcrBanks() API is not available in the firmware. We have to guess the used PCR banks.");
++        else if (efi_banks == 0)
++                /* systemd-boot writes 0 when the firmware has no TCG2 protocol at all: the firmware
++                 * measured into no bank, which says nothing about the banks the TPM itself has (a
++                 * discrete TPM the OS drives on firmware without measured boot). Guess, as for an
++                 * unset variable, rather than refusing a TPM that is right there. */
++                log_debug("Boot loader set the LoaderTpm2ActivePcrBanks EFI variable to 0, the firmware measures into no PCR bank. We have to guess the used PCR banks.");
+         else {
+                 if (BIT_SET(efi_banks, TPM2_ALG_SHA256))
+                         *ret = TPM2_ALG_SHA256;
+@@ -2818,6 +2824,12 @@
+                 log_debug("Boot loader didn't set the LoaderTpm2ActivePcrBanks EFI variable or EFI support is unavailable, we have to guess the used PCR banks.");
+         } else if (efi_banks == UINT32_MAX)
+                 log_debug("Boot loader set the LoaderTpm2ActivePcrBanks EFI variable to indicate that the GetActivePcrBanks() API is not available in the firmware. We have to guess the used PCR banks.");
++        else if (efi_banks == 0)
++                /* systemd-boot writes 0 when the firmware has no TCG2 protocol at all: the firmware
++                 * measured into no bank, which says nothing about the banks the TPM itself has (a
++                 * discrete TPM the OS drives on firmware without measured boot). Guess, as for an
++                 * unset variable, rather than refusing a TPM that is right there. */
++                log_debug("Boot loader set the LoaderTpm2ActivePcrBanks EFI variable to 0, the firmware measures into no PCR bank. We have to guess the used PCR banks.");
+         else {
+                 FOREACH_ARRAY(hash, tpm2_hash_algorithms, TPM2_N_HASH_ALGORITHMS) {
+                         if (!BIT_SET(efi_banks, *hash))

@@ -56,17 +56,19 @@ repos:
       meta-webserver:
       meta-multimedia:
 
-  # wrynose: meta-lts-mixins backports rust to scarthgap; rust is in
-  # OE-core natively from walnascar onward, so this layer is obsolete on
-  # wrynose. Re-evaluate (and likely delete outright) once the wrynose
-  # build is green. See docs/migrations/scarthgap-to-wrynose.md.
-  # meta-lts-mixins:
-  #   url: https://github.com/avocado-linux/vendor-meta-lts-mixins
-  #   path: meta-lts-mixins
-  #   branch: scarthgap/rust
-  #   commit: c19b6da5a3afd3c892b3b1b44983e993ac6d5308
-  #   layers:
-  #     .:
+  # wrynose: OE-core carries rust natively, but at a version older than the
+  # one avocado-cli needs to build, so the wrynose/rust branch of the mixins
+  # repo upgrades it. The key and path differ from meta-lts-mixins on purpose:
+  # kas/vendor/qcom.yml keeps its own meta-lts-mixins checkout for the
+  # linux-firmware branch, and sharing either name would make the two
+  # entries overwrite each other.
+  meta-lts-mixins-rust:
+    url: https://github.com/avocado-linux/vendor-meta-lts-mixins
+    path: meta-lts-mixins-rust
+    branch: wrynose/rust
+    commit: dad8fa7ace2be437df08c6a82c3aa64c86fdee85
+    layers:
+      .:
 
   meta-avocado:
     path: meta-avocado

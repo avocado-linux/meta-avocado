@@ -98,7 +98,7 @@ run_start() {
 }
 # fakeproc pid:comm[:argv0] ... ; argv0 defaults to "@<comm>" (what the unit's ExecStart gives the daemon)
 fakeproc() {
-  rm -rf "$w/proc"
+  rm -rf "${w:?}/proc"
   mkdir -p "$w/proc"
   for spec in "$@"; do
     IFS=: read -r pid comm argv0 <<EOF

@@ -1,0 +1,6 @@
+# stone-provision-tegraflash.sh is a frozen parity oracle pinned by sha256, so
+# its bytes cannot be rewritten to satisfy shellcheck 0.12's SC2337. shellcheck
+# reads only the nearest rc, so the root file's settings are repeated here.
+source-path=SCRIPTDIR
+external-sources=true
+disable=SC2337

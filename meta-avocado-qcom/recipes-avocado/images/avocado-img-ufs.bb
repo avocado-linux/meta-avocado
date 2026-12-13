@@ -31,3 +31,14 @@ AVOCADO_PKG_IMG_NAME = "${AVOCADO_PKG_IMG_RECIPE}-${MACHINE_SHORT_NAME}.bootfile
 AVOCADO_PKG_IMG_DEPTASK = "do_deploy_fixup"
 
 inherit package-image
+
+# Zero placeholder for the rootfs dm-verity hash image, for machines whose
+# stone manifest names one (images.rootfs_hash, per-slot hash partitions). A
+# runtime built with rootfs.image.verity writes the real tree under the same
+# name in a directory stone searches first; without it this stands in, so
+# `stone bundle` and provisioning still find the file, and the UKI boots root=
+# directly. Same 4096-byte placeholder the i.MX layer ships. Harmless on a
+# machine whose manifest does not name it.
+do_install:append() {
+    truncate -s 4096 ${D}${AVOCADO_IMAGES_INSTALL_PREFIX}/avocado-image-rootfs-${MACHINE_SHORT_NAME}.verity
+}

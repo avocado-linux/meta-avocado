@@ -117,7 +117,7 @@ if [[ "${AVOCADO_FLASH_EEPROM:-0}" == "1" ]]; then
   # -L dereferences pieeprom.original.bin, which ships as a symlink.
   eeprom_workdir="${AVOCADO_STONE_BUILD_DIR}/eeprom-config"
   rm -rf "$eeprom_workdir"
-  cp -rL "$recovery_dir" "$eeprom_workdir"
+  cp -RL "$recovery_dir" "$eeprom_workdir"
 
   if [[ -f "$eeprom_workdir/boot.conf" ]]; then
     sed -i "s/^BOOT_ORDER=.*/BOOT_ORDER=${BOOT_ORDER}/" "$eeprom_workdir/boot.conf"

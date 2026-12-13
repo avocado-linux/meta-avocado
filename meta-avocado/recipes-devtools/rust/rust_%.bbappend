@@ -22,8 +22,9 @@
 # out of recipe-sysroot-native. The recipe this appends to declares that depends
 # flag on meta-lts-mixins rust_1.92.0 and oe-core wrynose rust_1.94.1, but not on
 # oe-core scarthgap rust_1.75.0, which patches with patchelf-uninative instead.
-# Nothing pins PREFERRED_VERSION_rust, and kas/base.yml contemplates dropping the
-# mixins layer outright, so re-declare it here rather than inherit it by luck.
+# Nothing pins PREFERRED_VERSION_rust, and wrynose takes Rust 1.100.1 from the
+# wrynose/rust mixin layer in kas/base.yml, so re-declare it here rather than
+# inherit it by luck.
 do_rust_setup_snapshot[depends] += "patchelf-native:do_populate_sysroot"
 
 do_rust_setup_snapshot:append () {
@@ -44,6 +45,26 @@ do_rust_setup_snapshot:append () {
             else
                 patchelf "$lib" --set-rpath "${STAGING_LIBDIR_NATIVE}"
             fi
+        done
+
+        # The snapshot's bootstrap links with its own rust-lld, which links
+        # libLLVM and so needs libz.so.1 itself. Its interpreter is the uninative
+        # loader, which never searches host paths, and its RUNPATH reaches only
+        # the snapshot's lib/, so the staged libz is out of reach and gcc
+        # reports "collect2: ld returned 127". The gcc-ld wrappers beside it get
+        # the same path; one that is not an ELF is skipped.
+        for lld in ${WORKDIR}/rust-snapshot/lib/rustlib/*/bin/rust-lld \
+                   ${WORKDIR}/rust-snapshot/lib/rustlib/*/bin/gcc-ld/*; do
+            [ -f "$lld" ] || continue
+            existing=$(patchelf "$lld" --print-rpath 2>/dev/null) || continue
+            case ":$existing:" in
+                *":${STAGING_LIBDIR_NATIVE}:"*) ;;
+                *) if [ -n "$existing" ]; then
+                       patchelf "$lld" --set-rpath "$existing:${STAGING_LIBDIR_NATIVE}"
+                   else
+                       patchelf "$lld" --set-rpath "${STAGING_LIBDIR_NATIVE}"
+                   fi ;;
+            esac
         done
     fi
 }

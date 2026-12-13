@@ -1,6 +1,11 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 SRC_URI:append = " file://zram-generator.conf"
 SRC_URI:append = " file://wait-online-any.conf"
+# A discrete TPM on firmware without measured boot (systemd-boot sets
+# LoaderTpm2ActivePcrBanks=0 there, e.g. Qualcomm QCS6490 UEFI): without this,
+# every TPM2 unseal fails "Firmware reports neither SHA1 nor SHA256 PCR banks",
+# so a TPM2-sealed /var keyslot enrols and then never opens.
+SRC_URI:append = " file://0001-tpm2-util-guess-PCR-banks-when-the-firmware-reports-none.patch"
 
 do_install:append () {
     install -m 0644 ${UNPACKDIR}/zram-generator.conf ${D}${sysconfdir}/systemd/

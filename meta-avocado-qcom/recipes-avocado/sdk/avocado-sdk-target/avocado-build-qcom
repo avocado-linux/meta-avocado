@@ -518,8 +518,51 @@ if [ -n "$esp_image" ]; then
     # os_artifact shares a single image_key across every slot in
     # slot_partitions, so an image whose bytes must differ per slot cannot be
     # expressed as one artifact. Each declares `skip` for the other slot.
+    #
+    # rootfs dm-verity (rootfs.image.verity): avocado-cli exports the root
+    # hash as AVOCADO_ROOTFS_ROOTHASH and writes the hash tree as the
+    # manifest's images.rootfs_hash, which provisioning and every update put in
+    # the slot's own hash partition (os_artifacts.rootfs_hash, paired by index
+    # with os_artifacts.rootfs). Root then comes from /dev/mapper/root, set up
+    # in the initramfs by systemd-veritysetup-generator - the same arguments the
+    # i.MX U-Boot env hands the kernel from the FIT. Here they live in the UKI's
+    # .cmdline, so once the UKI is signed the root hash is covered by that
+    # signature the way avocado,roothash is covered by the FIT's. A layout
+    # without hash partitions cannot carry the tree: refuse instead of booting
+    # unverified with verity on in config.
+    verity_slot_args() {
+      _slot=$1
+      _i=0
+      for _s in $AVOCADO_BLS_SLOTS; do
+        [ "$_s" = "$_slot" ] && break
+        _i=$((_i + 1))
+      done
+      _data=$(jq -r --argjson i "$_i" '.update.os_artifacts.rootfs.slot_partitions[$i] // empty' "$manifest")
+      _hash=$(jq -r --argjson i "$_i" '.update.os_artifacts.rootfs_hash.slot_partitions[$i] // empty' "$manifest")
+      if [ -z "$_data" ] || [ -z "$_hash" ]; then
+        echo "ERROR: rootfs.image.verity is on, but $manifest has no os_artifacts.rootfs_hash" >&2
+        echo "       slot partition for slot ${_slot}: this machine's layout has no rootfs hash" >&2
+        echo "       partitions, so the hash tree has nowhere to live. Turn rootfs verity off." >&2
+        return 1
+      fi
+      printf 'root=/dev/mapper/root roothash=%s systemd.verity_root_data=/dev/disk/by-partlabel/%s systemd.verity_root_hash=/dev/disk/by-partlabel/%s' \
+        "$AVOCADO_ROOTFS_ROOTHASH" "$_data" "$_hash"
+    }
+    if [ -n "${AVOCADO_ROOTFS_ROOTHASH:-}" ]; then
+      case "$AVOCADO_ROOTFS_ROOTHASH" in
+        *[!0-9a-f]*)
+          echo "ERROR: AVOCADO_ROOTFS_ROOTHASH is not a lowercase hex digest: $AVOCADO_ROOTFS_ROOTHASH" >&2
+          exit 1
+          ;;
+      esac
+    fi
     for slot in $AVOCADO_BLS_SLOTS; do
-      sed -e "s#root=[^ ]*#root=/dev/disk/by-partlabel/system_${slot}#" \
+      if [ -n "${AVOCADO_ROOTFS_ROOTHASH:-}" ]; then
+        root_args=$(verity_slot_args "$slot") || exit 1
+      else
+        root_args="root=/dev/disk/by-partlabel/system_${slot}"
+      fi
+      sed -e "s#root=[^ ]*#${root_args}#" \
         "$uki_dir/cmdline.txt" >"$uki_dir/cmdline-${slot}.txt"
       grep -q "system_${slot}" "$uki_dir/cmdline-${slot}.txt" || {
         echo "ERROR: no root= in the command line to retarget at slot ${slot}" >&2
@@ -539,7 +582,7 @@ if [ -n "$esp_image" ]; then
         echo "ERROR: ukify failed to build the entry for slot ${slot}" >&2
         exit 1
       }
-      echo "Built entry for slot ${slot}: root=/dev/disk/by-partlabel/system_${slot}"
+      echo "Built entry for slot ${slot}: ${root_args}"
     done
 
     # The ESP ships the slot a fresh provision writes the rootfs to.

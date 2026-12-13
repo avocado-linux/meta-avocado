@@ -55,8 +55,8 @@ setup 3 "ERROR: might be timeout in USB write."
 msg=$(run_rcm_boot_t234 2>&1)
 rc=$?
 [ $rc -ne 0 ] && ok "run_rcm_boot_t234 fails when tegrarcm_v2 fails" || bad "t234 rc=$rc: $msg"
-echo "$msg" | grep -q 'ERR: RCM boot failed' \
-  && echo "$msg" | grep -q 'might be timeout in USB write' \
+grep -q 'ERR: RCM boot failed' <<<"$msg" \
+  && grep -q 'might be timeout in USB write' <<<"$msg" \
   && ok "t234 failure names the RCM boot and the real USB-write error" \
   || bad "t234 message: $msg"
 
@@ -64,13 +64,13 @@ setup 3 "ERROR: might be timeout in USB write."
 BR_CID=0x1234
 msg=$(run_rcm_boot_t234 2>&1)
 rc=$?
-{ [ $rc -ne 0 ] && echo "$msg" | grep -q 'ERR: RCM boot failed'; } \
+{ [ $rc -ne 0 ] && grep -q 'ERR: RCM boot failed' <<<"$msg"; } \
   && ok "a failure with BR_CID already set is reported too" || bad "BR_CID set: rc=$rc $msg"
 
 setup 0 "BR_CID: 0x1234"
 msg=$(run_rcm_boot_t234 2>&1)
 rc=$?
-{ [ $rc -eq 0 ] && ! echo "$msg" | grep -q 'ERR:'; } \
+{ [ $rc -eq 0 ] && ! grep -q 'ERR:' <<<"$msg"; } \
   && ok "a successful upload still succeeds, silently" || bad "success: rc=$rc $msg"
 
 setup 0 "BR_CID: 0x1234"
@@ -86,7 +86,7 @@ legacy_rcm_boot_script
 ensure_rcm_boot_errexit
 msg=$(run_rcm_boot_t234 2>&1)
 rc=$?
-{ [ $rc -ne 0 ] && echo "$msg" | grep -q 'ERR: RCM boot failed'; } \
+{ [ $rc -ne 0 ] && grep -q 'ERR: RCM boot failed' <<<"$msg"; } \
   && ok "a reused legacy rcm-boot.sh fails the step once set -e is added" \
   || bad "legacy reuse: rc=$rc $msg"
 

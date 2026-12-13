@@ -210,12 +210,12 @@ has_fragment=false
 targets_external_phandle=false
 while IFS= read -r node; do
   [[ -n "$node" ]] || continue
-  fdtget -l "$out" "/$node" </dev/null 2>/dev/null | grep -q '^__overlay__$' || continue
+  grep -q '^__overlay__$' < <(fdtget -l "$out" "/$node" </dev/null 2>/dev/null) || continue
   has_fragment=true
   # A phandle-targeted fragment carries a `target` property; a path-targeted
   # one carries `target-path` instead. Match the whole line so the latter
   # cannot satisfy the former.
-  fdtget -p "$out" "/$node" </dev/null 2>/dev/null | grep -qx 'target' \
+  grep -qx 'target' < <(fdtget -p "$out" "/$node" </dev/null 2>/dev/null) \
     && targets_external_phandle=true
 done <<<"$root_nodes"
 

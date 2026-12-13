@@ -64,10 +64,10 @@ DISK_IMAGE=$("${SCRIPT_DIR}/build-disk-image.sh")
 
 echo "=== Waiting for a Maskrom device (hold MASK while powering on) ==="
 for _ in $(seq 1 60); do
-  rkdeveloptool ld 2>/dev/null | grep -q "Maskrom\|Loader" && break
+  grep -q "Maskrom\|Loader" < <(rkdeveloptool ld 2>/dev/null) && break
   sleep 1
 done
-if ! rkdeveloptool ld 2>/dev/null | grep -q "Maskrom\|Loader"; then
+if ! grep -q "Maskrom\|Loader" < <(rkdeveloptool ld 2>/dev/null); then
   echo "ERROR: no rkdeveloptool device after 60 s." >&2
   echo "       Is the USB 3.0/MASK port connected, and was MASK held at power-on?" >&2
   exit 1
@@ -78,7 +78,10 @@ STORAGE="${AVOCADO_ROCKUSB_STORAGE:-emmc}"
 case "$STORAGE" in
   emmc) STORAGE_CODE=1 ;;
   sd) STORAGE_CODE=2 ;;
-  *) echo "ERROR: AVOCADO_ROCKUSB_STORAGE=$STORAGE (want emmc or sd)" >&2; exit 1 ;;
+  *)
+    echo "ERROR: AVOCADO_ROCKUSB_STORAGE=$STORAGE (want emmc or sd)" >&2
+    exit 1
+    ;;
 esac
 
 if timeout 10 rkdeveloptool rid >/dev/null 2>&1; then
