@@ -65,8 +65,14 @@ repos:
   meta-lts-mixins-rust:
     url: https://github.com/avocado-linux/vendor-meta-lts-mixins
     path: meta-lts-mixins-rust
+    # Plain upstream wrynose/rust (1.98.1) plus Avocado's 1.100.1 upgrade,
+    # applied by kas from kas/patches/meta-lts-mixins-rust/wrynose-rust.
     branch: wrynose/rust
-    commit: dad8fa7ace2be437df08c6a82c3aa64c86fdee85
+    commit: e575397f478a51fccf17b72459bb4d5c68a853c7
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/meta-lts-mixins-rust/wrynose-rust
     layers:
       .:
 
