@@ -31,23 +31,32 @@ _APPLIED = re.compile(r"^patch (\S+) applied by kas$", re.M)
 
 
 def _kas_commits(repo):
-    """(upstream base sha, [patch file basenames applied by kas, oldest first]).
+    """(upstream base sha, [patch paths kas applied, oldest first], local commits on top).
 
-    None when repo is not a git checkout.
+    kas commits each patch as "kas <kas@example.com>". Commits a developer made
+    on top of them (e.g. in `kas shell`) are skipped and counted, not mistaken
+    for the upstream base. A checkout with no kas commit at all is unpatched:
+    (HEAD, [], 0). None when repo is not a git checkout.
     """
     out = _git(repo, "log", "--format=%H%x00%ae%x00%B%x01", "-n", "500", "HEAD")
     if out is None:
         return None
-    applied = []
+    entries = []
     for entry in out.split("\x01"):
         entry = entry.strip("\n")
-        if not entry:
-            continue
-        sha, email, body = entry.split("\x00", 2)
+        if entry:
+            entries.append(entry.split("\x00", 2))
+    if not entries:
+        return None
+    first = next((i for i, (_, email, _) in enumerate(entries) if email == KAS_EMAIL), None)
+    if first is None:
+        return entries[0][0], [], 0
+    applied = []
+    for sha, email, body in entries[first:]:
         if email != KAS_EMAIL:
-            return sha, list(reversed(applied))
+            return sha, list(reversed(applied)), first
         m = _APPLIED.search(body)
-        applied.append(os.path.basename(m.group(1)) if m else "?")
+        applied.append(m.group(1) if m else "?")
     return None
 
 
@@ -60,11 +69,8 @@ def revision(repo, fallback):
     return "%s+avocado.%s" % (found[0], tree[:12]) if tree else fallback
 
 
-def series(patch_root):
-    """{repo name: [patch basenames in order]} from kas/patches/<repo>/<series>/series.
-
-    A repo carries at most one series per release branch; more than one is an error.
-    """
+def _series_dirs(patch_root):
+    """{repo name: (series dir name, [patch basenames in order])}."""
     result = {}
     if not os.path.isdir(patch_root):
         return result
@@ -76,29 +82,55 @@ def series(patch_root):
             raise ValueError("%s: more than one patch series (%s)" % (rdir, ", ".join(found)))
         if found:
             with open(os.path.join(rdir, found[0], "series")) as f:
-                result[repo] = [l.split(" #")[0].strip() for l in f
-                                if l.strip() and not l.startswith("#")]
+                result[repo] = (found[0], [l.split(" #")[0].strip() for l in f
+                                           if l.strip() and not l.startswith("#")])
     return result
+
+
+def series(patch_root):
+    """{repo name: [patch basenames in order]} from kas/patches/<repo>/<series>/series.
+
+    A repo carries at most one series per release branch; more than one is an error.
+    """
+    return {repo: names for repo, (_, names) in _series_dirs(patch_root).items()}
+
+
+def _ours(path, repo, sdir):
+    """True when a kas-applied patch path is from meta-avocado's series for repo.
+
+    Matched on the trailing kas/patches/<repo>/<series>/ components rather than
+    the absolute path, which depends on where kas put the checkout. Patches a
+    product kas file adds to the same layer live elsewhere and are not ours.
+    """
+    parts = os.path.normpath(path).split(os.sep)
+    return parts[-5:-1] == ["kas", "patches", repo, sdir]
 
 
 def check(patch_root, repo_dirs):
     """Problems (list of str) and warnings (list of str) for the patched repos.
 
     repo_dirs maps a repo name (the kas repo id, e.g. "openembedded-core") to
-    its checkout. A series whose repo is not in the build is ignored.
+    its checkout. A series whose repo is not in the build is ignored. Only the
+    kas commits from meta-avocado's series are compared: a product's own kas
+    patches on the same layer, and commits made on top of the kas patches, are
+    allowed (the latter with a warning).
     """
     problems, warnings = [], []
-    for name, want in series(patch_root).items():
+    for name, (sdir, want) in _series_dirs(patch_root).items():
         path = repo_dirs.get(name)
         if not path:
             continue
         found = _kas_commits(path)
-        have = found[1] if found else []
+        applied, local = (found[1], found[2]) if found else ([], 0)
+        have = [os.path.basename(p) for p in applied if _ours(p, name, sdir)]
         if have != want:
             problems.append(
                 "%s: kas applied %s, meta-avocado carries %s. kas skips patching when the "
-                "checkout is dirty; commit or drop the local changes in %s and rerun kas "
-                "(or kas checkout --force-checkout)." % (name, have or "nothing", want, path))
-        elif (_git(path, "status", "--porcelain", "--untracked-files=no") or "").strip():
+                "checkout has uncommitted changes; drop them (or kas checkout "
+                "--force-checkout) and rerun kas in %s." % (name, have or "nothing", want, path))
+            continue
+        if local:
+            warnings.append("%s: %d local commit(s) on top of the kas patches in %s" % (name, local, path))
+        if (_git(path, "status", "--porcelain", "--untracked-files=no") or "").strip():
             warnings.append("%s: local changes on top of the kas patches in %s" % (name, path))
     return problems, warnings
