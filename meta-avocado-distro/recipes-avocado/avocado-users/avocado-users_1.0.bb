@@ -28,7 +28,20 @@ SRC_URI = " \
 # -d /var/lib/tpm -s /bin/false -g tss tss"), and the TPM device udev rules name
 # that user and group.
 #
-# devtool-debt: sshd and tss are hand-copied here rather than the clobber being fixed.
+# The debug group is the same case for a group alone. On the r39 BSP, meta-tegra's
+# tegra-configs-udev declares GROUPADD_PARAM = "--system debug" and ships udev rules whose
+# GROUP="debug" lines name it; udevd could not resolve the group when it parsed them, so every
+# boot, and every udev reload that a deploy does, logged "Failed to resolve group 'debug'" and
+# left the GPU debug nodes root:root. On the r36.5.2 BSP used on this branch,
+# tegra-configs_36.5.2.bb declares no such group at all. The gid is 985, the one the group took
+# on the robot where this was seen on r39. A group listed here is left alone by sysusers.
+#
+# The adm and wheel groups are listed for the post-merge "systemd-tmpfiles --create": the
+# journal ACLs it applies name both, and systemd's basic.conf only creates them at boot, after a
+# merge has run. Without them the merge logs "Failed to parse ACL" for each. The ids (adm 989,
+# wheel 988) are the ones basic.conf allocated on that robot, and are fixed from now on.
+#
+# devtool-debt: sshd, tss, debug, adm and wheel are hand-copied here rather than the clobber being fixed.
 # Ceiling: exactly the packages whose users someone has noticed and transcribed.
 # Upgrade trigger: a third package needs a useradd-created system account, or
 # any account here drifts from the USERADD_PARAM it mirrors. The second one, tss,
