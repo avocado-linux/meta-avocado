@@ -32,7 +32,30 @@ S = "${UNPACKDIR}"
 # -d /var/lib/tpm -s /bin/false -g tss tss"), and the TPM device udev rules name
 # that user and group.
 #
-# devtool-debt: sshd and tss are hand-copied here rather than the clobber being fixed.
+# The debug group is the same case for a group alone: the Tegra BSP's tegra-configs-udev
+# declares GROUPADD_PARAM = "--system debug" and ships /etc/udev/rules.d/99-tegra-devices.rules,
+# whose GROUP="debug" lines name it. The group file shipped here had no such group, so udevd
+# could not resolve it when it parsed the rules: every boot, and every udev reload that a
+# deploy does, logged "Failed to resolve group 'debug'" and left the GPU debug nodes
+# root:root, although /etc/group held the group later. The gid is 985, the one the group
+# took on the robot where this was seen, so nodes and files keep their owner. A group
+# listed here is left alone by sysusers.
+#
+# The adm and wheel groups are listed for the post-merge "systemd-tmpfiles --create": the
+# journal ACLs it applies name both, and systemd's basic.conf only creates them at boot, after
+# a merge has run. Without them the merge logged "Failed to parse ACL" for each. An extension
+# that ships a sysusers.d file also runs systemd-sysusers, which makes them, but the order of
+# the merge hooks was not fixed until avocadoctl ran sysusers hooks before tmpfiles hooks,
+# and a merge with no such extension never runs sysusers at all, so the entries stay here.
+# The ids (adm 989, wheel 988) are the ones basic.conf allocated on the robot where this was
+# seen. From now on they are fixed. A device that allocated other ids earlier keeps those in
+# the ACLs stored on /var.
+#
+# rpc is not listed. rpcbind is in no base packagegroup; an extension that carries it also
+# ships its own sysusers.d file for rpc, and the sysusers-before-tmpfiles ordering above is
+# what that case needs.
+#
+# devtool-debt: sshd, tss, debug, adm and wheel are hand-copied here rather than the clobber being fixed.
 # Ceiling: exactly the packages whose users someone has noticed and transcribed.
 # Upgrade trigger: a third package needs a useradd-created system account, or
 # any account here drifts from the USERADD_PARAM it mirrors. The second one, tss,
