@@ -6,8 +6,9 @@
 # Notes:
 # - This does not *remove* useradd's postinsts by default; see the
 #   "Disable useradd postinsts" section at bottom if you want that.
-# - We only translate a commonly used subset of options (-u, -g, -G, -d, -s, -r, -c).
-#   Extend as needed.
+# - We only translate a commonly used subset of options (-u, -g, -G, -d, -s, -r, -c),
+#   and their long forms (--uid, --gid, --groups, --home-dir, --home, --shell, --comment,
+#   --system), also written --uid=500. Extend as needed.
 
 python sysusers_emit() {
     import os, shlex
@@ -18,6 +19,26 @@ python sysusers_emit() {
         return
 
     dvar = d.getVar
+
+    # Most oe-core recipes write their USERADD_PARAM and GROUPADD_PARAM with long
+    # options (--system, --uid, --home-dir, --shell). The parsers below read the short
+    # ones, so rewrite the long forms first; otherwise an id the recipe pins is dropped
+    # and sysusers picks a random one at boot, with no warning.
+    long_to_short = {
+        '--uid': '-u', '--gid': '-g', '--groups': '-G', '--home-dir': '-d',
+        '--home': '-d', '--shell': '-s', '--comment': '-c', '--system': '-r',
+    }
+
+    def short_flags(tokens):
+        out = []
+        for tok in tokens:
+            name, sep, value = tok.partition('=')
+            if sep and name in long_to_short:
+                out += [long_to_short[name], value]
+            else:
+                out.append(long_to_short.get(tok, tok))
+        return out
+
     pkgs = (dvar('USERADD_PACKAGES') or "").split()
     if not pkgs:
         return
@@ -51,7 +72,7 @@ python sysusers_emit() {
             if not ga_entry:
                 continue
 
-            gparts = shlex.split(ga_entry)
+            gparts = short_flags(shlex.split(ga_entry))
             if not gparts:
                 continue
 
@@ -79,7 +100,7 @@ python sysusers_emit() {
             if not ua_entry:
                 continue
 
-            parts = shlex.split(ua_entry)
+            parts = short_flags(shlex.split(ua_entry))
             if not parts:
                 continue
 
