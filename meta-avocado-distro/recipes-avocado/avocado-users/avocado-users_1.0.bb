@@ -41,15 +41,21 @@ S = "${UNPACKDIR}"
 # took on the robot where this was seen, so nodes and files keep their owner. A group
 # listed here is left alone by sysusers.
 #
-# adm, wheel and rpc are the same case for the post-merge "systemd-tmpfiles --create". Its
-# config names the rpc user (/etc/tmpfiles.d/rpcbind.conf) and the adm and wheel groups (the
-# journal ACLs), and sysusers only creates them at boot, after the merge has run. The merge
-# then logged "Failed to resolve user 'rpc'" and "Failed to parse ACL", and the command
-# exited 65. The ids are the ones sysusers allocated on the robot where this was seen
-# (adm 989, wheel 988, rpc 982), since the sysusers.d lines carry no fixed id. rpc mirrors
-# the account sysusers made there: home "/" and shell /usr/sbin/nologin.
+# The adm and wheel groups are listed for the post-merge "systemd-tmpfiles --create": the
+# journal ACLs it applies name both, and systemd's basic.conf only creates them at boot, after
+# a merge has run. Without them the merge logged "Failed to parse ACL" for each. An extension
+# that ships a sysusers.d file also runs systemd-sysusers, which makes them, but the order of
+# the merge hooks was not fixed until avocadoctl ran sysusers hooks before tmpfiles hooks,
+# and a merge with no such extension never runs sysusers at all, so the entries stay here.
+# The ids (adm 989, wheel 988) are the ones basic.conf allocated on the robot where this was
+# seen. From now on they are fixed. A device that allocated other ids earlier keeps those in
+# the ACLs stored on /var.
 #
-# devtool-debt: sshd, tss, debug, adm, wheel and rpc are hand-copied here rather than the clobber being fixed.
+# rpc is not listed. rpcbind is in no base packagegroup; an extension that carries it also
+# ships its own sysusers.d file for rpc, and the sysusers-before-tmpfiles ordering above is
+# what that case needs.
+#
+# devtool-debt: sshd, tss, debug, adm and wheel are hand-copied here rather than the clobber being fixed.
 # Ceiling: exactly the packages whose users someone has noticed and transcribed.
 # Upgrade trigger: a third package needs a useradd-created system account, or
 # any account here drifts from the USERADD_PARAM it mirrors. The second one, tss,
