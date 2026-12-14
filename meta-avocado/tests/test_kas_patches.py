@@ -165,6 +165,78 @@ class KasPatches(unittest.TestCase):
             kp.series(self.patches)
 
 
+class ApplyCheck(unittest.TestCase):
+    """scripts/check-kas-patches: find the series and apply them the way kas does."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="kas-apply-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.layer = os.path.join(self.tmp, "layer")
+        self.sdir = os.path.join(self.layer, "kas", "patches", "x", "main")
+        os.makedirs(self.sdir)
+        self.checkout = os.path.join(self.tmp, "x")
+        os.makedirs(self.checkout)
+        git(self.checkout, "init", "-q")
+        with open(os.path.join(self.checkout, "f"), "w") as f:
+            f.write("one\n")
+        git(self.checkout, "add", "f")
+        git(self.checkout, "commit", "-qm", "base")
+
+    def patch(self, name, old, new):
+        """A patch from old to new contents of f, written into the series dir.
+
+        Leaves f at old in both the index and the working tree.
+        """
+        f_path = os.path.join(self.checkout, "f")
+        with open(f_path, "w") as f:
+            f.write(old)
+        git(self.checkout, "add", "f")
+        with open(f_path, "w") as f:
+            f.write(new)
+        diff = git(self.checkout, "diff")
+        with open(f_path, "w") as f:
+            f.write(old)
+        with open(os.path.join(self.sdir, name), "w") as f:
+            f.write(diff + "\n")
+
+    def write_series(self, names):
+        with open(os.path.join(self.sdir, "series"), "w") as f:
+            f.write("# c\n" + "".join(n + "\n" for n in names))
+
+    def test_series_applies_in_order(self):
+        self.patch("0001.patch", "one\n", "one\ntwo\n")
+        self.patch("0002.patch", "one\ntwo\n", "one\ntwo\nthree\n")
+        git(self.checkout, "reset", "-q", "--hard")
+        self.write_series(["0001.patch", "0002.patch"])
+        self.assertIsNone(kp.apply_check(self.checkout, self.layer, ["kas/patches/x/main"]))
+        with open(os.path.join(self.checkout, "f")) as f:
+            self.assertEqual(f.read(), "one\ntwo\nthree\n")
+
+    def test_stale_patch_is_reported(self):
+        self.patch("0001.patch", "one\n", "one\ntwo\n")
+        self.write_series(["0001.patch"])
+        with open(os.path.join(self.checkout, "f"), "w") as f:
+            f.write("moved upstream\n")
+        git(self.checkout, "commit", "-qam", "upstream moved")
+        bad = kp.apply_check(self.checkout, self.layer, ["kas/patches/x/main"])
+        self.assertIsNotNone(bad)
+        self.assertTrue(bad[0].endswith("0001.patch"))
+
+    def test_finds_patched_repos_in_kas_files(self):
+        kas = os.path.join(self.layer, "kas", "vendor")
+        os.makedirs(kas)
+        with open(os.path.join(kas, "x.yml"), "w") as f:
+            f.write("header:\n  version: 16\nrepos:\n"
+                    "  x:\n    url: https://example.invalid/x\n    commit: abc\n"
+                    "    patches:\n      zz:\n        repo: meta-avocado\n        path: kas/patches/x/b\n"
+                    "      aa:\n        repo: meta-avocado\n        path: kas/patches/x/a\n"
+                    "      other:\n        repo: product\n        path: p\n"
+                    "  y:\n    url: https://example.invalid/y\n")
+        found = list(kp.kas_patched_repos(os.path.join(self.layer, "kas")))
+        self.assertEqual([r[1:] for r in found],
+                         [("x", "https://example.invalid/x", "abc", ["kas/patches/x/a", "kas/patches/x/b"])])
+
+
 class RepoSeries(unittest.TestCase):
     """Every patch under kas/patches is listed in its series, and every listed one exists."""
 

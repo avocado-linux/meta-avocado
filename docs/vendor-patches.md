@@ -39,7 +39,7 @@ halves in one meta-avocado commit, and nothing on the mirrors is ever rewritten.
   vendor mirror at the pinned commit), `git format-patch --no-signature --zero-commit`,
   copy the files here and list them in `series`. Give each patch an `Upstream-Status`
   and send it upstream when it applies there.
-- **Bump the layer:** move `commit:` forward. kas fails at checkout if a patch no
+- **Bump the layer:** move `commit:` forward and run `scripts/check-kas-patches`. kas fails at checkout if a patch no
   longer applies; refresh it by hand (never by taking one side wholesale), and drop
   patches upstream has absorbed.
 - **One series per layer per release branch.**
@@ -47,6 +47,10 @@ halves in one meta-avocado commit, and nothing on the mirrors is ever rewritten.
 ## What checks it
 
 - `meta-avocado/tests/test_kas_patches.py`: every `.patch` is listed in its `series`.
+- `scripts/check-kas-patches` (CI host-tests, every PR): fetches each patched layer's
+  pinned commit and applies its series the way kas does (`git apply`, in order). The
+  parse jobs load only the SDK container's layers, so without it a series on a BSP or
+  feature layer would first fail at a build's kas checkout. Run it after a bump.
 - The `avocado-kas-patches` class, at parse: kas only warns, and skips patching,
   when a layer checkout has local changes. The class compares the commits kas made on
   each patched layer with its `series` and stops the parse when they differ. Only

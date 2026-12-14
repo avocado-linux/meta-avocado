@@ -134,3 +134,60 @@ def check(patch_root, repo_dirs):
         if (_git(path, "status", "--porcelain", "--untracked-files=no") or "").strip():
             warnings.append("%s: local changes on top of the kas patches in %s" % (name, path))
     return problems, warnings
+
+
+def kas_patched_repos(kas_root, layer_repo="meta-avocado"):
+    """Every repo entry under kas_root that carries `patches:` from layer_repo.
+
+    Yields (kas file, repo key, url, commit, [patch paths relative to the layer
+    repo, in the order kas applies them]). kas applies the entries of `patches:`
+    sorted by id, and a series directory in the order of its `series` file.
+    """
+    import yaml
+
+    for dirpath, dirnames, filenames in os.walk(kas_root):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            if not fn.endswith(".yml"):
+                continue
+            kas_file = os.path.join(dirpath, fn)
+            with open(kas_file) as f:
+                conf = yaml.safe_load(f) or {}
+            for key, repo in sorted((conf.get("repos") or {}).items()):
+                if not isinstance(repo, dict) or not repo.get("patches"):
+                    continue
+                paths = []
+                for pid in sorted(repo["patches"]):
+                    entry = repo["patches"][pid]
+                    if entry.get("repo") != layer_repo:
+                        continue
+                    paths.append(entry["path"])
+                if paths:
+                    yield kas_file, key, repo.get("url"), repo.get("commit"), paths
+
+
+def _patch_files(layer_root, rel):
+    """The patch files kas reads for one `patches:` path (a file or a series dir)."""
+    path = os.path.join(layer_root, rel)
+    if os.path.isfile(path):
+        return [path]
+    with open(os.path.join(path, "series")) as f:
+        return [os.path.join(path, l.split(" #")[0].rstrip()) for l in f
+                if not l.startswith("#") and l.strip()]
+
+
+def apply_check(checkout, layer_root, rels):
+    """Apply the patches as kas does (`git apply`, in order) to a clean checkout.
+
+    Returns None when every patch applies, else (patch file, git's stderr) for
+    the first one that does not. Leaves the checkout's working tree patched.
+    """
+    import subprocess
+
+    for rel in rels:
+        for patch in _patch_files(layer_root, rel):
+            r = subprocess.run(["git", "apply", "--whitespace=nowarn", patch],
+                               cwd=checkout, capture_output=True, text=True)
+            if r.returncode:
+                return patch, r.stderr.strip()
+    return None
