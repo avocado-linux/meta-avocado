@@ -174,9 +174,12 @@ RDEPENDS:${PN} += "avocado-dtc-overlay-deliver"
 # GStreamer plugins (qtimlqnn, qtimlvconverter, qtimlpostprocess, overlay),
 # and libcamerasrc for the mezzanine's IMX577 on mainline CAMSS (libcamera's
 # simple pipeline + soft ISP; no CamX). Plugin feature sets are trimmed in
-# kas/machine/rb3gen2.yml.
+# kas/machine/rb3gen2.yml. qairt-sdk only RRECOMMENDS its Hexagon skel
+# packages, so the QCM6490's v68 skel is named here: without it the HTP backend
+# fails at runtime when weak dependencies are off.
 RDEPENDS:${PN}:append:rb3gen2 = " \
     qairt-sdk \
+    qairt-sdk-hexagon-v68 \
     gst-plugins-imsdk-oss \
     gst-plugins-imsdk-prop \
     libcamera-gst \
