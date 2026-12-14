@@ -8,7 +8,8 @@
 #   "Disable useradd postinsts" section at bottom if you want that.
 # - We only translate a commonly used subset of options (-u, -g, -G, -d, -s, -r, -c),
 #   and their long forms (--uid, --gid, --groups, --home-dir, --home, --shell, --comment,
-#   --system), also written --uid=500. Extend as needed.
+#   --system), also written --uid=500. Extend as needed. The comment (-c) is read but not
+#   written: GECOS is always "-". A system user is locked ("u!") only when it cannot log in.
 
 python sysusers_emit() {
     import os, shlex
@@ -119,7 +120,6 @@ python sysusers_emit() {
             suppl_groups = []
             home = '-'
             shell = '-'
-            gecos = '-'
             system = False
 
             # Walk flags
@@ -137,13 +137,19 @@ python sysusers_emit() {
                 if tok == '-s':
                     shell = parts[i+1]; i += 2; continue
                 if tok == '-c':
-                    gecos = parts[i+1]; i += 2; continue
+                    # The GECOS text is not written (see the line below), but its value
+                    # must still be skipped so it is not read as a flag.
+                    i += 2; continue
                 if tok == '-r':
                     system = True; i += 1; continue
                 i += 1
 
-            # System users are usually locked; if you want login-capable, drop the '!' below.
-            user_type = "u!" if system else "u"
+            # "u!" locks the account and expires it, which makes PAM refuse it ("account
+            # expired") for a unit with PAMName= or a su or SSH login. Lock only a system
+            # user that cannot log in anyway: no shell given (sysusers then uses
+            # /usr/sbin/nologin), or nologin or false.
+            cannot_log_in = shell in ('-', '') or os.path.basename(shell) in ('nologin', 'false')
+            user_type = "u!" if system and cannot_log_in else "u"
 
             # Empty fields must be '-' in sysusers format
             def dash(x): return x if x and x != "" else '-'
@@ -151,9 +157,10 @@ python sysusers_emit() {
             primary_group = dash(primary_group)
             home = dash(home)
             shell = dash(shell)
-            gecos = dash(gecos)
 
-            lines.append("%s %-16s %-6s %s %s %s" % (user_type, username, uid, gecos, home, shell))
+            # GECOS is always "-": sysusers rejects an unquoted value with spaces ("Trailing
+            # garbage") and skips the whole line, and a service account has no use for it.
+            lines.append("%s %-16s %-6s - %s %s" % (user_type, username, uid, home, shell))
 
             # Supplementary groups
             for g in suppl_groups:

@@ -113,6 +113,64 @@ class UseraddFlags(unittest.TestCase):
         )
 
 
+class Gecos(unittest.TestCase):
+    """sysusers rejects a GECOS field with spaces unless it is quoted ("Trailing garbage")."""
+
+    def test_long_comment_with_spaces_does_not_break_the_line(self):
+        # Shaped after the pipewire recipe as described in the review of this change: a
+        # --comment with spaces, a login-less shell and a supplementary group.
+        lines = generate(
+            useradd="--system --home /var/lib/pipewire --no-create-home "
+            "--shell /bin/false --groups audio --comment 'PipeWire multimedia daemon' pipewire"
+        )
+        self.assertEqual(
+            lines,
+            [
+                ["u!", "pipewire", "-", "-", "/var/lib/pipewire", "/bin/false"],
+                ["m", "pipewire", "audio"],
+            ],
+        )
+
+    def test_short_comment_with_spaces_does_not_break_the_line(self):
+        # USERADD_PARAM of oe-core's avahi-autoipd, which uses -c with spaces.
+        lines = generate(
+            useradd="--system --home /run/avahi-autoipd --no-create-home "
+            '--shell /bin/false --user-group -c "Avahi autoip daemon" avahi-autoipd'
+        )
+        self.assertEqual(
+            lines, [["u!", "avahi-autoipd", "-", "-", "/run/avahi-autoipd", "/bin/false"]]
+        )
+
+
+class Locking(unittest.TestCase):
+    """u! expires the account, which breaks PAM for a system user that has a login shell."""
+
+    def test_system_user_with_a_login_shell_is_not_locked(self):
+        # USERADD_PARAM shape of the weston-init recipe, whose unit runs with PAMName=.
+        lines = generate(useradd="--system --home /home/weston --shell /bin/sh weston")
+        self.assertEqual(lines, [["u", "weston", "-", "-", "/home/weston", "/bin/sh"]])
+
+    def test_short_system_flag_with_a_login_shell_is_not_locked(self):
+        lines = generate(useradd="-r -s /bin/sh foo")
+        self.assertEqual(lines, [["u", "foo", "-", "-", "-", "/bin/sh"]])
+
+    def test_system_user_without_a_shell_is_locked(self):
+        # sysusers gives such a user /usr/sbin/nologin.
+        self.assertEqual(
+            generate(useradd="--system foo"), [["u!", "foo", "-", "-", "-", "-"]]
+        )
+
+    def test_system_user_with_nologin_is_locked(self):
+        lines = generate(useradd="--system --shell /usr/sbin/nologin foo")
+        self.assertEqual(lines, [["u!", "foo", "-", "-", "-", "/usr/sbin/nologin"]])
+
+    def test_user_that_is_not_a_system_user_is_not_locked(self):
+        self.assertEqual(
+            generate(useradd="--shell /bin/false foo"),
+            [["u", "foo", "-", "-", "-", "/bin/false"]],
+        )
+
+
 class GroupaddFlags(unittest.TestCase):
     def test_group_without_id(self):
         # GROUPADD_PARAM of the Tegra BSP's tegra-configs-udev.
