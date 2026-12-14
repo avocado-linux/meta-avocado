@@ -14,3 +14,10 @@
 PACKAGE_BEFORE_PN += "${PN}-rpmb ${PN}-tests"
 FILES:${PN}-rpmb = "${libdir}/librpmbservice${SOLIBS} ${bindir}/rpmb_client"
 FILES:${PN}-tests = "${bindir}/xtest_qtee ${bindir}/gp_test_client ${bindir}/smcinvoke_client"
+
+# meta-qcom has qtee_supplicant recommend mount-tee-partition, which formats the
+# persist partition if it is not ext4 and mounts it on /var/lib/tee from a udev
+# rule. In the initramfs that would put real storage under the /var key
+# backend's scratch store, which it empties on every use. A product that wants
+# QTEE's persistent store on persist installs mount-tee-partition on purpose.
+RRECOMMENDS:${PN}-qteesupplicant:remove = "mount-tee-partition"

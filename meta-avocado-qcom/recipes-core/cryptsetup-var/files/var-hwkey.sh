@@ -25,6 +25,7 @@ TEE_DEV=${AVOCADO_QTEE_DEV:-/dev/tee0}
 TA_UUID=FD02C9DA-306C-48C7-A49C-BBD827AE86EE
 TA_DIR=${AVOCADO_QTEE_TA_DIR:-/usr/lib/qtee-tas}
 SUPPLICANT_LOG=${AVOCADO_QTEE_LOG:-/run/avocado-qtee-supplicant.log}
+MOUNTS=${AVOCADO_QTEE_MOUNTS:-/proc/self/mounts}
 # Relative to VAR_LIB, the only places a blob may write.
 STORES="tee/qtee_supplicant qtee_supplicant/vendor/tzstorage"
 FORMAT=qtee1
@@ -45,12 +46,23 @@ scrub() {
 # The default paths are only scratch inside the initramfs. Anywhere else they
 # may be a real store (Qualcomm mounts its persist partition on /var/lib/tee),
 # and new/derive empty them - so refuse before anything, the EXIT trap's scrub
-# included, can touch them.
+# included, can touch them. Being in the initramfs is not enough on its own:
+# anything mounted on /var, /var/lib or a store (persist on /var/lib/tee, from
+# meta-qcom's mount-tee-partition) is real storage there too.
 require_scratch() {
   if [ "$VAR_LIB" = /var/lib ] && [ ! -e /etc/initrd-release ]; then
     echo "var-hwkey: refusing to use /var/lib outside the initramfs" >&2
     exit 1
   fi
+  while read -r _src _mnt _rest; do
+    case "$_mnt" in
+      "${VAR_LIB%/*}" | "$VAR_LIB" | "$VAR_LIB"/tee | "$VAR_LIB"/tee/* | \
+        "$VAR_LIB"/qtee_supplicant | "$VAR_LIB"/qtee_supplicant/*)
+        echo "var-hwkey: refusing to use $VAR_LIB: $_mnt is a mount ($_src), not scratch" >&2
+        exit 1
+        ;;
+    esac
+  done <"$MOUNTS"
 }
 
 fresh_stores() {

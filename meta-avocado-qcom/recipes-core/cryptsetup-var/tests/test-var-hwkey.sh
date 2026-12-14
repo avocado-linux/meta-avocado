@@ -135,6 +135,21 @@ sh "$backend" derive "$work/outside" >/dev/null 2>&1 && bad "a path outside the 
 printf 'qtee1;tee/qtee_supplicant/f:%%%%%%\n' >"$work/garbage"
 sh "$backend" derive "$work/garbage" >/dev/null 2>&1 && bad "an undecodable record was accepted" || ok "an undecodable record is refused"
 
+# --- a mount on a store is real storage, even in the initramfs ---
+for m in "$work/varlib/tee" "$work/varlib/qtee_supplicant/vendor/tzstorage" "$work/varlib" "$work"; do
+  mkdir -p "$store" && echo keep >"$store/real"
+  name=${m#"$work"}; name=${name#/}; name=${name:-the parent of var/lib}
+  printf '/dev/sda1 %s ext4 rw 0 0\n' "$m" >"$work/mounts"
+  AVOCADO_QTEE_MOUNTS="$work/mounts" sh "$backend" new "$work/blob3" 2>"$work/refusal" && bad "new ran with a mount on $name" || ok "new refuses with a mount on $name"
+  AVOCADO_QTEE_MOUNTS="$work/mounts" sh "$backend" derive "$work/blob" >"$work/out" 2>>"$work/refusal" && bad "derive ran with a mount on $name" || ok "derive refuses with a mount on $name"
+  [ "$(cat "$store/real" 2>/dev/null)" = keep ] && ok "the mounted store is left intact" || bad "the mounted store was emptied ($name)"
+  [ -s "$work/out" ] && bad "derive printed a passphrase despite the mount" || true
+  grep -q "is a mount" "$work/refusal" && ok "the refusal names the mount" || bad "refusal: $(cat "$work/refusal")"
+done
+rm -rf "$store"
+printf '/dev/sda1 %s ext4 rw 0 0\n' "$work/varlib-other" "$work/varlib/teeth" >"$work/mounts"
+AVOCADO_QTEE_MOUNTS="$work/mounts" sh "$backend" derive "$work/blob" | cmp -s - "$work/pass" && ok "unrelated mounts do not block derive" || bad "an unrelated mount blocked derive"
+
 # --- the default store outside the initramfs is never touched ---
 if unshare -rm true 2>/dev/null && [ ! -e /etc/initrd-release ]; then
   if unshare -rm bash -c "
