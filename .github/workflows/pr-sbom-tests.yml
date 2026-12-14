@@ -12,7 +12,9 @@ name: PR-SBOM-Tests
 #
 # OE-core: meta/lib and the SPDX, staging and sstate classes the tests read, at
 # the commit kas/vendor/oe.yml pins, read from that file so a pin bump is tested
-# against the new tree with no change here.
+# against the new tree with no change here. The pin is plain upstream; kas
+# applies kas/patches/openembedded-core/<series> on top, so this job applies the
+# same series, and the tests run the tree the build parses.
 #
 # Python packages: .github/ci/sbom-tests-requirements.txt, pinned by version and
 # hash, downloaded once and installed from that download. sbom-cve-check must be
@@ -57,18 +59,31 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "no openembedded-core pin found in kas/vendor/oe.yml" >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      - name: Fetch OE-core meta/lib and classes
+      # The whole tree, not just the paths the tests read, so a patch touching
+      # any file applies.
+      - name: Fetch OE-core
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: avocado-linux/vendor-openembedded-core
           ref: ${{ steps.pin.outputs.sha }}
           path: vendor-openembedded-core
-          sparse-checkout: |
-            meta/lib
-            meta/classes
-            meta/classes-global
-            meta/classes-recipe
           persist-credentials: false
+
+      # Same series, same order and same `git apply` as kas. A patch that no
+      # longer applies fails here, as it would at kas checkout.
+      - name: Apply the OE-core kas patch series
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          series=(kas/patches/openembedded-core/*/series)
+          (( ${#series[@]} == 1 )) || { echo "expected one openembedded-core series, found ${#series[@]}" >&2; exit 1; }
+          dir="$(dirname "${series[0]}")"
+          while read -r p _; do
+            [[ -z "$p" || "$p" == \#* ]] && continue
+            echo "applying $p"
+            git -C vendor-openembedded-core apply --whitespace=nowarn "$GITHUB_WORKSPACE/$dir/$p"
+          done < "${series[0]}"
 
       # The requirements hashes are for CPython 3.12 wheels.
       - name: Set up Python
