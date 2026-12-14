@@ -25,6 +25,14 @@ bad() {
   printf '  FAIL - %s\n' "$1"
   fail=$((fail + 1))
 }
+# expect <description> <wanted> <got>
+expect() {
+  if [ "$3" = "$2" ]; then
+    ok "$1"
+  else
+    bad "$1: expected '$2', got '$3'"
+  fi
+}
 
 command -v jq >/dev/null 2>&1 || {
   echo "SKIP: host missing jq"
@@ -59,10 +67,10 @@ detect() {
 for m in "$layer"/stone/stone-rb3gen2.json "$layer"/stone/stone-rubikpi3.json; do
   name="$(basename "$m")"
   out="$(detect "$m" "$tmp/empty" "console=ttyMSM0 root=/dev/disk/by-partlabel/system_b rw" || true)"
-  [ "$out" = b ] && ok "$name: no avocado-bls, slot b from cmdline" || bad "$name: expected b from cmdline, got '$out'"
+  expect "$name: no avocado-bls, slot b from cmdline" b "$out"
 
   out="$(detect "$m" "$tmp/empty" "root=/dev/disk/by-partlabel/system_a" || true)"
-  [ "$out" = a ] && ok "$name: no avocado-bls, slot a from cmdline at end of line" || bad "$name: expected a, got '$out'"
+  expect "$name: no avocado-bls, slot a from cmdline at end of line" a "$out"
 
   if out="$(detect "$m" "$tmp/empty" "root=/dev/mmcblk0p1 rw")"; then
     bad "$name: unrecognised root= must fail slot detection, got '$out'"
@@ -71,7 +79,7 @@ for m in "$layer"/stone/stone-rb3gen2.json "$layer"/stone/stone-rubikpi3.json; d
   fi
 
   out="$(detect "$m" "$tmp/stub" "root=/dev/disk/by-partlabel/system_b" || true)"
-  [ "$out" = a ] && ok "$name: avocado-bls present, its answer wins" || bad "$name: expected avocado-bls answer a, got '$out'"
+  expect "$name: avocado-bls present, its answer wins" a "$out"
 done
 
 echo
