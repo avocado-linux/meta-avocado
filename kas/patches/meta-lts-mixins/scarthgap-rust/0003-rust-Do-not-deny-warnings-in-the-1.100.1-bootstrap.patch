@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Wed, 9 Dec 2026 07:33:56 -0600
+Subject: [PATCH 3/5] rust: Do not deny warnings in the 1.100.1 bootstrap
+
+nativesdk-rust 1.100.1 failed in do_install: the rustc-main crate
+carries an #![expect(unused_crate_dependencies)] that is unfulfilled
+in the cross-built host rustc, and the bootstrap denies warnings by
+default (CARGO_BUILD_WARNINGS=deny), so the lint warning aborted the
+build.
+
+config.toml now sets rust.deny-warnings = false. The expectation is an
+upstream lint, not a defect in the toolchain, and the recipe never set
+the key, so the bootstrap default applied. Why rust-native does not hit
+the same lint was not established.
+
+Upstream-Status: Inappropriate [specific to the Rust 1.100.1 backport in this series]
+Signed-off-by: Javier Tia <javier@peridio.com>
+---
+ recipes-devtools/rust/rust_1.100.1.bb | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/recipes-devtools/rust/rust_1.100.1.bb b/recipes-devtools/rust/rust_1.100.1.bb
+index 75efca3..083aa87 100644
+--- a/recipes-devtools/rust/rust_1.100.1.bb
++++ b/recipes-devtools/rust/rust_1.100.1.bb
+@@ -149,6 +149,10 @@ python do_configure() {
+     config.set("rust", "llvm-tools", e(False))
+     config.set("rust", "channel", e(d.expand("${RUST_CHANNEL}")))
+ 
++    # Bootstrap denies warnings by default (CARGO_BUILD_WARNINGS=deny); the
++    # cross-built rustc-main trips an unfulfilled #![expect] lint otherwise.
++    config.set("rust", "deny-warnings", e(False))
++
+     # Whether or not to optimize the compiler and standard library
+     config.set("rust", "optimize", e(True))
+ 

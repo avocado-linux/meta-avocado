@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Thu, 10 Dec 2026 11:08:33 -0600
+Subject: [PATCH 5/5] rust: Pick llvm-config by TARGET when host differs from
+ build
+
+Building rust for a host other than the build machine (the aarch64
+nativesdk-rust on x86_64) fails at the stage2 rustc_driver link with
+"file in wrong format" on X86AsmParser.cpp.o in librustc_llvm.rlib.
+Rust 1.98 exported LLVM_CONFIG to each rustc_llvm build from the
+llvm-config of the target being built. Since 1.99 the bootstrap always
+uses the build triple's section (Builder::host_llvm_config), so stage2
+linked the native x86-64 LLVM libraries into an aarch64 compiler.
+
+Pointing that section at the sysroot copy of llvm-config only moves the
+failure to stage1, which needs the native libraries. One path has to
+serve both, so the section now points at a small script that runs the
+sysroot copy when cargo's TARGET is the host triple and the native one
+otherwise. cargo exports TARGET to build scripts and their children.
+
+When host and build triples match the section is not written, so
+x86_64 SDK and native builds are unchanged.
+
+Upstream-Status: Inappropriate [specific to the Rust 1.100.1 backport in this series]
+Signed-off-by: Javier Tia <javier@peridio.com>
+---
+ recipes-devtools/rust/rust_1.100.1.bb | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/recipes-devtools/rust/rust_1.100.1.bb b/recipes-devtools/rust/rust_1.100.1.bb
+index 083aa87..6fae993 100644
+--- a/recipes-devtools/rust/rust_1.100.1.bb
++++ b/recipes-devtools/rust/rust_1.100.1.bb
+@@ -118,7 +118,22 @@ python do_configure() {
+     if build_section != host_section:
+         config.add_section(build_section)
+ 
+-        config.set(build_section, "llvm-config", e(llvm_config_build))
++        # Since Rust 1.99 the bootstrap exports LLVM_CONFIG to every rustc_llvm
++        # build from this (build triple) section; 1.98 used the section of the
++        # target being built. When host != build, the stage1 compiler (TARGET
++        # is the build triple) needs the native LLVM libs and the stage2
++        # compiler (TARGET is the host triple) needs the sysroot ones, so pick
++        # between the two llvm-config copies by the TARGET cargo exports to
++        # build scripts.
++        llvm_config_by_target = d.expand("${WORKDIR}/llvm-config-by-target")
++        with open(llvm_config_by_target, "w") as f:
++            f.write('#!/bin/sh\n'
++                    'case "$TARGET" in\n'
++                    '%s) exec "%s" "$@" ;;\n'
++                    '*) exec "%s" "$@" ;;\n'
++                    'esac\n' % (d.getVar('RUST_HOST_SYS'), llvm_config_target, llvm_config_build))
++        os.chmod(llvm_config_by_target, 0o755)
++        config.set(build_section, "llvm-config", e(llvm_config_by_target))
+ 
+         config.set(build_section, "cxx", e(d.expand("${RUST_BUILD_CXX}")))
+         config.set(build_section, "cc", e(d.expand("${RUST_BUILD_CC}")))
