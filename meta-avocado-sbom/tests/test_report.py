@@ -101,6 +101,31 @@ class PackageCoverageTests(unittest.TestCase):
                 self.assertEqual({bid: build["coverage_counts"]
                                   for bid, build in doc["builds"].items()}, expected)
 
+    def test_cpes_belong_to_the_build_that_was_scanned(self):
+        t = self.tree
+        t.pkg("kernel", "linux-yocto", "6.12")
+        t.pkg("kernel", "linux-yocto", "6.6", mc="alt")
+        t.pkg("zlib", "zlib", "1")
+        t.pkg("attr", "attr", "1")
+        default_cpe = "cpe:2.3:o:linux:linux_kernel:6.12:*:*:*:*:*:*:*"
+        wildcard_cpe = "cpe:2.3:o:*:linux_kernel:6.12:*:*:*:*:*:*:*"
+        alt_cpe = "cpe:2.3:o:linux:linux_kernel:6.6:*:*:*:*:*:*:*"
+        scan = t.manifest("cpes", {"package": [
+            dict(rt.entry("linux-yocto", "6.12", rt.issue("CVE-2026-1")),
+                 cpes=[default_cpe, wildcard_cpe, default_cpe]),
+            dict(rt.entry("linux-yocto", "6.12"), cpes=[wildcard_cpe]),
+            dict(rt.entry("alt:linux-yocto", "6.6"), cpes=[alt_cpe]),
+            dict(rt.entry("alt:linux-yocto", "6.12"), cpes=[default_cpe]),
+            dict(rt.entry("zlib", "1"), cpes=[]),
+            rt.entry("attr", "1"),
+        ]})
+        doc, _ = build_report([scan], t.dirs, alt_trees=t.alt_trees)
+        builds = doc["builds"]
+        self.assertEqual(builds["linux-yocto"]["cpes"], [wildcard_cpe, default_cpe])
+        self.assertEqual(builds["alt:linux-yocto"]["cpes"], [alt_cpe])
+        self.assertNotIn("cpes", builds["zlib"])
+        self.assertNotIn("cpes", builds["attr"])
+
     def test_openssl_canary_keeps_known_cve(self):
         t = self.tree
         t.pkg("libssl1.0.0", "openssl", "1.0.1f")
