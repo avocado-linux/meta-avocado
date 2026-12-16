@@ -35,7 +35,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Sourcing the script whole would run the flash.
 awk '/^get_final_status\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' \
-  "$TARGET" > "$work/fn.sh"
+  "$TARGET" >"$work/fn.sh"
 
 if [ ! -s "$work/fn.sh" ]; then
   fail "could not extract get_final_status from the script"
@@ -46,10 +46,10 @@ fi
 # run_status <status-file-content> -> sets out, rc
 run_status() {
   local mnt="$work/mnt"
-  rm -rf "$mnt" "$work/run"
+  rm -rf "$mnt" "${work:?}/run"
   mkdir -p "$mnt/flashpkg" "$work/run"
-  printf '%s\n' "$1" > "$mnt/flashpkg/status"
-  cat > "$work/harness.sh" <<EOF
+  printf '%s\n' "$1" >"$mnt/flashpkg/status"
+  cat >"$work/harness.sh" <<EOF
 set -o pipefail
 wait_for_usb_storage() { echo /dev/fake; }
 mount_partition() { echo "$mnt"; }
@@ -57,29 +57,29 @@ unmount_and_release() { return 0; }
 session_id=deadbeef
 usb_instance=
 EOF
-  cat "$work/fn.sh" >> "$work/harness.sh"
+  cat "$work/fn.sh" >>"$work/harness.sh"
   # Called the way the script calls it: through tee, relying on pipefail.
-  echo 'get_final_status stamp 2>&1 | tee -a log' >> "$work/harness.sh"
+  echo 'get_final_status stamp 2>&1 | tee -a log' >>"$work/harness.sh"
   out="$(cd "$work/run" && bash "$work/harness.sh" 2>&1)"
   rc=$?
 }
 
 run_status SUCCESS
 # The status line proves the function ran to the end rather than dying early.
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "Final status: SUCCESS"; then
+if [ "$rc" -eq 0 ] && grep -q "Final status: SUCCESS" <<<"$out"; then
   pass "a device that reports SUCCESS succeeds"
 else
   fail "SUCCESS did not succeed (rc=$rc): $(printf '%s' "$out" | head -4)"
 fi
 
 run_status FAILED
-if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q "Final status: FAILED"; then
+if [ "$rc" -ne 0 ] && grep -q "Final status: FAILED" <<<"$out"; then
   pass "a device that reports FAILED fails, through the tee pipeline"
 else
   fail "FAILED did not fail (rc=$rc): $(printf '%s' "$out" | head -4)"
 fi
 
-if printf '%s\n' "$out" | grep -q "ERR: device reported final status: FAILED"; then
+if grep -q "ERR: device reported final status: FAILED" <<<"$out"; then
   pass "the failure names the status the device reported"
 else
   fail "no ERR line naming the device status: $(printf '%s' "$out" | head -4)"

@@ -453,7 +453,7 @@ class RecipeHarness(Build):
         """Feed scope, with an alternate multiconfig building the 6.6 kernel
         and the coverage record do_feed_sbom wrote; record None writes none.
         alt_packages are more (name, recipe, version) in its pkgdata, merged
-        the paths its merge published."""
+        additional paths its merge published."""
         top = os.path.join(self.root, "top")
         alt = os.path.join(top, "tmp-rpi-6_6", "pkgdata", "raspberrypi5", "runtime-reverse")
         os.makedirs(alt)
@@ -464,6 +464,7 @@ class RecipeHarness(Build):
         deploy = os.path.join(self.root, "deploy")
         os.makedirs(os.path.join(deploy, "avocado-multikernel"), exist_ok=True)
         with open(os.path.join(deploy, "avocado-multikernel", "rpi-6_6-rpms.txt"), "w") as f:
+            f.write("cortexa76/kernel-image-6.6.78+git-r0.cortexa76.rpm\n")
             f.writelines(path + "\n" for path in merged)
         coverage = os.path.join(self.root, "feed.coverage.json")
         if record is not None:

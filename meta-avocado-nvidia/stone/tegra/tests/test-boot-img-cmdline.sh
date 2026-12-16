@@ -112,7 +112,7 @@ result() { cat "$work/build/boot.img"; }
 # exactly, ahead of the PARTUUIDs. Without it, the rejections below could pass
 # because nothing is ever read.
 make_bootimg "$work/v2.img" 'ANDROID!' 2 "$SHORT"
-if run_block "$work/v2.img" && result | grep -Eqx "$SHORT $PINS" \
+if run_block "$work/v2.img" && grep -Eqx "$SHORT $PINS" < <(result) \
   && ! grep -q WARNING "$work/block.out"; then
   pass "v2 header: KERNEL_ARGS read back exactly, PARTUUIDs appended"
 else
@@ -155,7 +155,7 @@ fi
 fit=$((511 - PINS_LEN))
 edge=$(head -c "$fit" /dev/zero | tr '\0' 'y')
 make_bootimg "$work/edge511.img" 'ANDROID!' 2 "$edge"
-if run_block "$work/edge511.img" && result | grep -Eqx "$edge $PINS" \
+if run_block "$work/edge511.img" && grep -Eqx "$edge $PINS" < <(result) \
   && [ "$(result | wc -c)" -eq 511 ]; then
   pass "511-byte combined cmdline is accepted"
 else

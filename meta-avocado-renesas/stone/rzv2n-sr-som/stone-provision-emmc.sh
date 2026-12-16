@@ -40,10 +40,10 @@ read -r _
 
 echo "Waiting for fastboot device..."
 for _ in $(seq 1 30); do
-  if fastboot devices | grep -q .; then break; fi
+  if grep -q . < <(fastboot devices); then break; fi
   sleep 1
 done
-if ! fastboot devices | grep -q .; then
+if ! grep -q . < <(fastboot devices); then
   echo "ERROR: no fastboot device detected. Is the OTG cable connected and the board in fastboot mode?" >&2
   exit 1
 fi

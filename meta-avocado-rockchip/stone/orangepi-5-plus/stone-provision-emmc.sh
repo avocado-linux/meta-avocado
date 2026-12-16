@@ -66,12 +66,12 @@ read -r _
 
 echo "=== Waiting for Maskrom device ==="
 for _ in $(seq 1 30); do
-  if rkdeveloptool ld 2>/dev/null | grep -qi "Maskrom\|Loader"; then
+  if grep -qi "Maskrom\|Loader" < <(rkdeveloptool ld 2>/dev/null); then
     break
   fi
   sleep 1
 done
-if ! rkdeveloptool ld 2>/dev/null | grep -qi "Maskrom\|Loader"; then
+if ! grep -qi "Maskrom\|Loader" < <(rkdeveloptool ld 2>/dev/null); then
   echo "ERROR: no rkdeveloptool device detected after 30s." >&2
   echo "       Is the OTG cable connected? Was MaskROM held during reset?" >&2
   rkdeveloptool ld >&2 || true

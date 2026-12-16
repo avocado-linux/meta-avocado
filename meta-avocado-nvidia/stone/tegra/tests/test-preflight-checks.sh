@@ -54,7 +54,7 @@ else
   fail "non-root invocation succeeded; the privilege check is absent"
 fi
 
-if printf '%s\n' "$out" | grep -qiE 'root|privilege|sudo'; then
+if grep -qiE 'root|privilege|sudo' <<<"$out"; then
   pass "the failure names privilege as the cause"
 else
   fail "failure does not mention root/privilege; got: $(printf '%s' "$out" | head -3)"
@@ -62,7 +62,7 @@ fi
 
 # The script must not have got far enough to touch the manifest. If it did, the
 # operator sees an unset-variable or jq error and learns nothing about privilege.
-if printf '%s\n' "$out" | grep -qiE 'AVOCADO_STONE_MANIFEST: unbound|jq:|No such file'; then
+if grep -qiE 'AVOCADO_STONE_MANIFEST: unbound|jq:|No such file' <<<"$out"; then
   fail "the check runs after the manifest is read; it must be the first thing"
 else
   pass "the check fires before any manifest or environment work"

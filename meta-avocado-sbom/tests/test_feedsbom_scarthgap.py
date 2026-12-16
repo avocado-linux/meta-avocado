@@ -982,16 +982,17 @@ class RealLibTest(unittest.TestCase):
         with self.assertRaises(Fatal) as cm:
             self.run_feed_sbom(alt=False)
         self.assertIn("refers to 1 identifier(s)", str(cm.exception))
-        self.assertIn("belong to the documents of gone-native,", str(cm.exception))
+        self.assertIn("missing SPDX documents of gone-native", str(cm.exception))
         self.assertEqual(spdxalias.alias_recipe(gone), "gone-native")
 
-    def test_the_feed_asks_for_the_spdx_tasks_oe_core_asks_for_an_image(self):
+    def test_the_feed_build_asks_for_the_spdx_tasks_oe_core_asks_for_an_image(self):
         meta = Path(os.environ["OE_CORE_LIB"]).parent
         image = (meta / "classes-recipe" / "create-spdx-image-3.0.bbclass").read_text()
         oe_tasks = re.search(r'^do_create_image_sbom_spdx\[recrdeptask\] \+= "([^"]*)"',
                              image, re.M).group(1).split()
-        ours = re.search(r'appendVarFlag\("do_feed_sbom", "recrdeptask",\s*" ([^"]*)"\)',
-                         RECIPE.read_text()).group(1).split()
+        distro = HERE.parent.parent / "meta-avocado" / "recipes-avocado" / "distro" / "avocado-distro.bb"
+        ours = re.search(r'appendVarFlag\("do_compile", "recrdeptask",\s*" ([^"]*)"\)',
+                         distro.read_text()).group(1).split()
         self.assertEqual(sorted(ours), sorted(oe_tasks))
         sstate = (meta / "classes-global" / "sstate.bbclass").read_text()
         self.assertIn('"do_create_spdx"', re.search(r"directtasks = \[(.*?)\]", sstate).group(1))

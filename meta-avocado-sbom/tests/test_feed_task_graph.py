@@ -30,6 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RECIPE = HERE.parent / "recipes-avocado" / "avocado-cve-report" / "avocado-cve-report.bb"
 LAYERS = HERE.parent.parent
+DISTRO = LAYERS / "meta-avocado" / "recipes-avocado" / "distro" / "avocado-distro.bb"
 PN = "avocado-cve-report"
 # scarthgap OE-Core has no recipe-level SPDX task, and every recipe's build is
 # in its feed document; its recipe inherits this layer's avocado-nospdx.
@@ -41,9 +42,6 @@ IMAGE_SPDX_TASKS = {"wrynose": "do_create_recipe_spdx do_create_spdx do_create_p
 
 SSTATETASKS = "do_populate_sysroot do_package do_packagedata do_package_write_rpm " + \
     IMAGE_SPDX_TASKS
-# Restored from sstate as well (deploy.bbclass, image.bbclass), but never
-# staged into a sysroot.
-DEPLOY_SSTATETASKS = ("do_deploy", "do_image_complete")
 # The packages packagegroup-avocado-extra installs whose do_compile waits for
 # an image's or a recipe's deploy.
 IMAGE_PACKAGES = ("avocado-img-bootfiles", "avocado-img-rootfs", "avocado-img-initramfs",
@@ -63,10 +61,15 @@ class SkipRecipe(Exception):
     pass
 
 
-def recipe_default(name):
+def recipe_default(name, recipe=RECIPE):
     """The value this recipe gives NAME with ?=, or None."""
-    m = re.search(r'(?m)^%s \?= "([^"]*)"$' % name, RECIPE.read_text())
+    m = re.search(r'(?m)^%s \?= "([^"]*)"$' % name, recipe.read_text())
     return m.group(1) if m else None
+
+
+def distro_feed_tasks():
+    text = DISTRO.read_text().replace("\\\n", "")
+    return re.search(r'(?m)^AVOCADO_DISTRO_FEED_TASKS = "([^"]*)"$', text).group(1)
 
 
 def oe_meta():
@@ -92,9 +95,9 @@ class Data:
         self.flags[(var, flag)] = value
 
 
-def recipe_flags(**values):
+def recipe_flags(recipe=RECIPE, **values):
     """The tasks and flags the recipe's anonymous python sets."""
-    m = re.search(r"^python \(\) \{\n(.*?)^\}", RECIPE.read_text(), re.M | re.S)
+    m = re.search(r"^python \(\) \{\n(.*?)^\}", recipe.read_text(), re.M | re.S)
     d = Data(**values)
 
     def fatal(msg):
@@ -110,6 +113,13 @@ def recipe_flags(**values):
     return d
 
 
+def distro_flags(**extra):
+    values = {"PN": "avocado-distro", "AVOCADO_DISTRO_FEED_TASKS": distro_feed_tasks(),
+              "AVOCADO_FEED_SBOM_TARGETS": recipe_default("AVOCADO_FEED_SBOM_TARGETS", DISTRO)}
+    values.update(extra)
+    return recipe_flags(DISTRO, **values)
+
+
 # The wiring that waited for a feed target's do_build, which failed in do_feed_scan.
 def target_build_wiring(d):
     d.flags = {k: v for k, v in d.flags.items()
@@ -117,8 +127,6 @@ def target_build_wiring(d):
     d.tasks = [t for t in d.tasks if t[0] not in ("do_feed_builds", "do_feed_targets")]
     d.flags[("do_feed_sbom", "depends")] = " avocado-distro:do_build"
     d.flags[("do_feed_sbom", "recrdeptask")] = " " + IMAGE_SPDX_TASKS
-    if d.values.get("AVOCADO_MULTIKERNEL_MC_RECIPES"):
-        d.flags[("do_feed_sbom", "depends")] += " avocado-distro:do_multikernel_merge"
     return d
 
 
@@ -130,7 +138,6 @@ class Graph:
     def __init__(self):
         self.deps = {}
         self.noexec = set()
-        self.nostamp = set()
         # tid -> (recrdeptask task names, recideptask tid or None)
         self.recursive = {}
 
@@ -327,6 +334,7 @@ def feed_graph():
                           ["avocado-hitl", "systemd"] + list(IMAGE_PACKAGES))):
         g.packagegroup(pn, rdepends, packagegroup_has_spdx(pn))
     g.image("avocado-pkg-extra", ["packagegroup-avocado-extra"])
+    g.image("avocado-pkg-sdk-all", [])
     g.target("avocado-runtime",
              rdepends=["avocado-img-rootfs", "avocado-img-initramfs", "avocado-img-bootfiles"])
     g.add("avocado-core:do_prepare_recipe_sysroot", *default_sysroots())
@@ -360,19 +368,22 @@ def feed_graph():
     g.add("avocado-distro:do_prepare_recipe_sysroot",
           *([] if inhibits_default_deps("avocado-distro") else default_sysroots()))
     g.add("avocado-distro:do_configure", "avocado-distro:do_prepare_recipe_sysroot")
-    g.add("avocado-distro:do_multikernel_merge", "avocado-distro:do_configure")
+    targets = distro_feed_tasks().split()
+    g.add("avocado-distro:do_multikernel_merge", "avocado-distro:do_configure", *targets)
     g.add("avocado-distro:do_compile", "avocado-distro:do_configure",
-          "avocado-distro:do_multikernel_merge", "avocado-core:do_build",
-          "avocado-stone:do_build", "avocado-pkg-extra:do_build",
-          "avocado-image-rootfs:do_build", "avocado-image-initramfs:do_build")
+          "avocado-distro:do_multikernel_merge", *targets)
+    d = distro_flags()
+    holder = "avocado-distro:do_feed_targets"
+    g.add(holder, *d.flags[("do_feed_targets", "depends")].split())
+    g.recursive[holder] = (d.flags[("do_feed_targets", "recrdeptask")].split(), None)
+    g.recursive["avocado-distro:do_compile"] = (
+        d.flags[("do_compile", "recrdeptask")].split(),
+        "avocado-distro:" + d.flags[("do_compile", "recideptask")])
     g.add("avocado-distro:do_install", "avocado-distro:do_compile")
     g.add("avocado-distro:do_populate_sysroot", "avocado-distro:do_install")
     g.add("avocado-distro:do_build", "avocado-distro:do_compile",
           "avocado-distro:do_populate_sysroot")
     g.noexec |= {"avocado-distro:do_populate_sysroot", "avocado-stone:do_populate_sysroot"}
-    g.nostamp |= {"avocado-stone:do_deploy", "avocado-stone:do_stone_validate",
-                  "avocado-stone:do_stone_bundle", "avocado-core:do_build",
-                  "avocado-distro:do_compile", "avocado-distro:do_build"}
     for pn in ("avocado-distro", "avocado-stone", "avocado-core"):
         aggregator_spdx(g, pn)
     return g
@@ -399,8 +410,6 @@ def add_recipe(g, d):
     for (task, flag), value in d.flags.items():
         if flag == "depends":
             g.add(PN + ":" + task, *[tid(dep) for dep in value.split()])
-        if flag == "nostamp" and value == "1":
-            g.nostamp.add(PN + ":" + task)
     # mcdepends name tasks of another multiconfig, which bitbake leaves out of
     # BB_TASKDEPDATA (runqueue.py filtermcdeps), so they are not modelled.
 
@@ -453,43 +462,16 @@ def resolve_recursive(g):
                 changed = True
 
 
-def scheduled(g, avoiding=()):
-    """The tasks 'bitbake avocado-cve-report' keeps: what its do_build reaches
-    (without passing through any task in AVOIDING)."""
-    keep = {PN + ":do_build"}
-    todo = [PN + ":do_build"]
+def scheduled(g, target=PN + ":do_build"):
+    """The tasks reachable from the requested build task."""
+    keep = {target}
+    todo = [target]
     while todo:
         for dep in g.deps[todo.pop()]:
-            if dep not in keep and dep not in avoiding:
+            if dep not in keep:
                 keep.add(dep)
                 todo.append(dep)
     return keep
-
-
-def warm_run(g):
-    """The tasks the report run executes on a tree whose sstate holds every
-    earlier result, without hash equivalence: bitbake restores an sstate task
-    whose hash it finds, and then needs none of its dependencies. A nostamp
-    task's hash carries a new taint on every run (siggen.py), and so does the
-    hash of every task that depends on it, so none of them is ever found."""
-    tainted = {}
-
-    def is_tainted(tid):
-        if tid not in tainted:
-            tainted[tid] = False
-            tainted[tid] = tid in g.nostamp or any(is_tainted(dep) for dep in g.deps[tid])
-        return tainted[tid]
-
-    restorable = set(SSTATETASKS.split()) | set(DEPLOY_SSTATETASKS)
-    run, todo = set(), [PN + ":do_build"]
-    while todo:
-        tid = todo.pop()
-        if tid in run:
-            continue
-        run.add(tid)
-        todo.extend(dep for dep in g.deps[tid]
-                    if not (dep.rsplit(":", 1)[1] in restorable and not is_tainted(dep)))
-    return run
 
 
 def taskdepdata(g, task):
@@ -586,11 +568,8 @@ FEEDS = {
 
 
 def feed_values(**extra):
-    values = {"AVOCADO_CVE_SCOPE": "feed", "AVOCADO_FEED_SBOM_TARGETS": "avocado-distro",
-              "SBOM_CVE_CHECK_UPDATE_DB_DEPENDENCIES": " db-native:do_patch",
-              "PREFERRED_PROVIDER_virtual/kernel": "linux-yocto",
-              "SPDX_INCLUDE_COMPILED_SOURCES:pn-linux-yocto": "1",
-              "AVOCADO_FEED_REPACKAGE": recipe_default("AVOCADO_FEED_REPACKAGE")}
+    values = {"AVOCADO_CVE_SCOPE": "feed",
+              "SBOM_CVE_CHECK_UPDATE_DB_DEPENDENCIES": " db-native:do_patch"}
     values.update(extra)
     return values
 
@@ -632,18 +611,12 @@ class FeedFlagsTests(unittest.TestCase):
                 d = recipe_flags(**feed_values(**extra))
                 self.assertEqual(d.flags[("do_build", "recrdeptask")], "")
 
-    def test_the_targets_build_is_only_read_never_scheduled(self):
-        d = recipe_flags(**feed_values())
-        holders = [k for k, v in d.flags.items()
-                   if k[1] in ("depends", "mcdepends") and ":do_build" in v]
-        self.assertEqual(holders, [("do_feed_targets", "depends")])
-        # No task is ordered before or after it, so nothing reaches it.
-        self.assertIn(("do_feed_targets", None, None), d.tasks)
-        self.assertFalse([t for t in d.tasks if "do_feed_targets" in t[1:]])
-        self.assertEqual(d.flags[("do_feed_sbom", "recideptask")], "do_feed_targets")
-        # Its own recursion follows every runtime dependency, as an image's
-        # do_rootfs does, for do_feed_sbom to read.
-        self.assertEqual(d.flags[("do_feed_targets", "recrdeptask")], "do_package_write_rpm")
+    def test_the_report_ignores_legacy_repackage_and_spdx_targets(self):
+        d = recipe_flags(**feed_values(AVOCADO_FEED_REPACKAGE="avocado-img-bootfiles",
+                                      AVOCADO_FEED_SBOM_TARGETS="avocado-distro"))
+        self.assertNotIn(("do_rpm_manifest", "depends"), d.flags)
+        self.assertNotIn(("do_feed_sbom", "depends"), d.flags)
+        self.assertNotIn(("do_feed_sbom", "recrdeptask"), d.flags)
 
 
 @unittest.skipUnless(oe_meta(), "OE_CORE_LIB not set")
@@ -666,192 +639,62 @@ class FeedSysrootTests(unittest.TestCase):
                     self.sysroot(d)
                 self.assertIn("'avocado-distro:populate_sysroot'", str(cm.exception))
 
-    def test_the_scan_gets_the_sysroot_it_had_before(self):
-        # Before the SPDX dependencies: do_feed_sbom waited for the merge only.
+    def test_the_scan_gets_only_native_sysroots(self):
         for name, extra in FEEDS.items():
             with self.subTest(feed=name):
-                before = recipe_flags(**feed_values(**extra))
-                before.flags = {k: v for k, v in before.flags.items()
-                                if k[0] not in ("do_feed_sbom", "do_feed_builds",
-                                                "do_feed_targets")}
-                before.tasks = [t for t in before.tasks
-                                if t[0] not in ("do_feed_builds", "do_feed_targets")]
-                if extra:
-                    before.flags[("do_feed_sbom", "depends")] = \
-                        " avocado-distro:do_multikernel_merge"
                 d = recipe_flags(**feed_values(**extra))
-                self.assertEqual(sorted(self.sysroot(d)), sorted(self.sysroot(before)))
                 self.assertIn("python3-sbom-cve-check-native", self.sysroot(d))
                 self.assertIn("python3-native", self.sysroot(d))
-                # Nor the cross toolchain and libc a recipe's default
-                # dependencies stage: through the merge, avocado-distro's.
-                self.assertFalse({"avocado-distro", "avocado-core", "avocado-stone", "foo",
-                                  "linux-yocto", "avocado-image-var", "avocado-runtime",
-                                  *IMAGE_PACKAGES, *DEFAULT_DEPS, *RPM_WRITE_DEPS}
-                                 & set(self.sysroot(d)))
+                self.assertTrue(all(pn.endswith("-native") for pn in self.sysroot(d)))
+                self.assertFalse(set(RPM_WRITE_DEPS) & set(self.sysroot(d)))
 
 
 class FeedScheduleTests(unittest.TestCase):
-    """What the report run schedules from the modelled feed graph."""
+    def test_the_report_schedules_only_its_own_tasks_and_native_tools(self):
+        for name, extra in FEEDS.items():
+            with self.subTest(feed=name):
+                g = add_recipe(feed_graph(), recipe_flags(**feed_values(**extra)))
+                kept = scheduled(g)
+                self.assertEqual({t for t in kept if t.startswith(PN + ":")}, {
+                    PN + ":" + task for task in ("do_build", "do_feed_sbom", "do_feed_scan",
+                                                 "do_cve_report", "do_rpm_manifest")})
+                others = {t.split(":")[0] for t in kept if not t.startswith(PN + ":")}
+                self.assertTrue(others)
+                self.assertTrue(all(pn.endswith("-native") for pn in others), others)
+                self.assertFalse({t for t in kept if "do_create_" in t})
 
-    RECIPES = ("foo", "bar-native", "linux-yocto", "kmod-native", "gcc-cross")
-    # nfs-utils is installed by a packagegroup that a packagegroup the image
-    # installs installs, rpcbind by nfs-utils, libtirpc only builds the two,
-    # and qemuwrapper-cross only runs in systemd's packaging.
-    RUNTIME_ONLY = ("nfs-utils", "rpcbind", "libtirpc", "qemuwrapper-cross")
-    DOCUMENT_TASK = {"wrynose": "do_create_recipe_spdx", "scarthgap": "do_create_spdx"}[LINE]
-    BUILT_FOR_IMAGE_PACKAGES = {
-        "scarthgap": {"avocado-image-rootfs:do_image_complete",
-                      "avocado-image-initramfs:do_image_complete",
-                      "avocado-image-var:do_deploy", "avocado-stone:do_deploy",
-                      "linux-yocto:do_deploy"},
-        "wrynose": set()}[LINE]
-    IMAGE_TASKS = ("do_rootfs", "do_image", "do_image_complete", "do_deploy")
-    REPACKAGED = {"scarthgap": {"avocado-img-bootfiles:do_package_write_rpm"},
-                  "wrynose": set()}[LINE]
+    def test_the_feed_build_restores_documents_through_build_and_runtime_dependencies(self):
+        g = feed_graph()
+        resolve_recursive(g)
+        build = scheduled(g, target="avocado-distro:do_build")
+        direct = g.deps["avocado-distro:do_compile"]
+        self.assertIn("avocado-distro:do_multikernel_merge", build)
+        self.assertNotIn("avocado-distro:do_feed_targets", build)
+        for pn in ("foo", "bar-native", "linux-yocto", "kmod-native", "gcc-cross",
+                   "nfs-utils", "rpcbind", "libtirpc", "qemuwrapper-cross", "systemd",
+                   "avocado-img-bootfiles"):
+            self.assertIn(pn + ":do_create_spdx", direct)
+        for pn in ("foo", "linux-yocto", "nfs-utils", "avocado-img-bootfiles"):
+            self.assertIn(pn + ":do_create_package_spdx", direct)
+        self.assertIn("avocado-img-bootfiles:do_package_write_rpm", build)
 
-    def setUp(self):
-        self.d = recipe_flags(**feed_values())
-        self.g = add_recipe(feed_graph(), self.d)
-        self.kept = scheduled(self.g)
+    def test_feed_spdx_targets_can_include_an_additional_target(self):
+        d = distro_flags(AVOCADO_FEED_SBOM_TARGETS="avocado-distro extra-feed")
+        self.assertIn(("do_feed_targets", None, None), d.tasks)
+        self.assertEqual(d.flags[("do_feed_targets", "noexec")], "1")
+        self.assertEqual(d.flags[("do_feed_targets", "depends")].split(),
+                         distro_feed_tasks().split() + ["extra-feed:do_build"])
+        self.assertEqual(d.flags[("do_feed_targets", "recrdeptask")], "do_package_write_rpm")
 
-    def test_a_recipe_the_feed_reaches_only_at_run_time_has_its_document_asked_for(self):
-        sbom = self.g.deps[PN + ":do_feed_sbom"]
-        for pn in self.RUNTIME_ONLY + ("systemd",):
-            self.assertIn("%s:%s" % (pn, self.DOCUMENT_TASK), sbom)
-
-    def test_without_following_run_time_dependencies_they_are_left_out(self):
-        # bitbake reads do_feed_targets' graph as it stood before any
-        # recursion, where only the image's direct install reaches packaging.
-        d = recipe_flags(**feed_values())
-        del d.flags[("do_feed_targets", "recrdeptask")]
-        sbom = add_recipe(feed_graph(), d).deps[PN + ":do_feed_sbom"]
-        self.assertIn("systemd:" + self.DOCUMENT_TASK, sbom)
-        # scarthgap's packagegroups keep their SPDX tasks, whose recursion
-        # follows the packages they install; nothing follows a packaging tool.
-        left_out = (self.RUNTIME_ONLY if LINE == "wrynose" else ("qemuwrapper-cross",))
-        for pn in self.RUNTIME_ONLY:
-            self.assertEqual("%s:%s" % (pn, self.DOCUMENT_TASK) in sbom, pn not in left_out, pn)
-
-    def test_every_document_the_feed_links_to_is_a_direct_dependency(self):
-        # Restored from sstate only for a task that runs, so each one is.
-        sbom = self.g.deps[PN + ":do_feed_sbom"]
-        if LINE == "wrynose":
-            for pn in self.RECIPES:
-                self.assertIn(pn + ":do_create_recipe_spdx", sbom)
-            for tid in ("linux-yocto:do_create_spdx", "linux-yocto:do_create_package_spdx",
-                        "kmod-native:do_create_spdx"):
-                self.assertIn(tid, self.g.deps[PN + ":do_feed_builds"])
-        else:
-            for pn in self.RECIPES:
-                self.assertIn(pn + ":do_create_spdx", sbom)
-            for pn in ("foo", "linux-yocto"):
-                self.assertIn(pn + ":do_create_package_spdx", sbom)
-        # The scanner is no part of the feed.
-        self.assertFalse({t for t in self.kept if t.startswith("python3-native:do_create")})
-
-    def test_only_the_kernel_brings_its_build_on_wrynose(self):
-        # wrynose's feed document carries the builds of compiled-source
-        # kernels only; scarthgap's carries every recipe's build.
-        if LINE == "wrynose":
-            self.assertNotIn("foo:do_create_spdx", self.kept)
-            self.assertNotIn("bar-native:do_create_spdx", self.kept)
-            self.assertEqual({t for t in self.kept if t.startswith("foo:")},
-                             {"foo:do_create_recipe_spdx"})
-        else:
-            self.assertFalse([t for t in self.d.tasks if t[0] == "do_feed_builds"])
-            self.assertIn("foo:do_compile", self.kept)
-
-    def test_the_targets_own_tasks_are_not_scheduled(self):
-        # No task of a feed target but wrynose's recipe-level SPDX task, which
-        # follows no build, no recipe's do_build, and none of the stone tasks,
-        # which bundle the images.
-        targets = feed_values()["AVOCADO_FEED_SBOM_TARGETS"].split()
-        self.assertEqual({t for t in self.kept if t.rsplit(":", 1)[0] in targets},
-                         {pn + ":do_create_recipe_spdx" for pn in targets}
-                         if LINE == "wrynose" else set())
-        self.assertEqual({t for t in self.kept if t.endswith(":do_build")}, {PN + ":do_build"})
-        for tid in ("avocado-stone:do_stone_validate", "avocado-stone:do_stone_bundle",
-                    "avocado-stone:do_populate_sysroot", "avocado-stone:do_create_spdx",
-                    "avocado-pkg-extra:do_rootfs", PN + ":do_feed_targets"):
-            self.assertNotIn(tid, self.kept)
-        # scarthgap's build SPDX task follows each recipe's build.
-        if LINE == "wrynose":
-            self.assertNotIn("qemuwrapper-cross:do_populate_sysroot", self.kept)
-        # Following run-time dependencies packages nothing: a package is
-        # written only for an image's do_rootfs, which an image package's
-        # build waits for (below), and for each recipe whose packaging the run
-        # redoes, which do_rpm_manifest asks for.
-        rootfs = {t for t in self.kept if t.endswith(":do_rootfs")}
-        packaged = {t for t in self.kept if t.endswith(":do_package_write_rpm")}
-        self.assertEqual(bool(packaged), LINE == "scarthgap")
-        self.assertEqual(packaged & scheduled(self.g, avoiding=rootfs), self.REPACKAGED)
-
-    def test_image_and_deploy_tasks_come_only_from_an_image_packages_build(self):
-        # On scarthgap the feed asks for each image package's do_create_spdx,
-        # which follows its build, whose do_compile waits for an image's
-        # do_image_complete or a do_deploy: avocado-stone's among them.
-        # wrynose asks for their recipe-level task only.
-        reached = {t for t in self.kept if t.rsplit(":", 1)[1] in DEPLOY_SSTATETASKS}
-        self.assertEqual(reached, self.BUILT_FOR_IMAGE_PACKAGES)
-        compiles = {pn + ":do_compile" for pn in IMAGE_PACKAGES}
-        if LINE == "scarthgap":
-            self.assertLessEqual(compiles, self.kept)
-        else:
-            self.assertFalse(compiles & self.kept)
-        # Through nothing else.
-        self.assertFalse({t for t in scheduled(self.g, avoiding=compiles)
-                          if t.rsplit(":", 1)[1] in self.IMAGE_TASKS})
-
-    def test_a_warm_tree_restores_them_all_but_avocado_stones_deploy(self):
-        # Each is an sstate task (OeCoreTaskOrderTests) and restores on a tree
-        # whose sstate holds the feed build. avocado-stone's do_deploy is
-        # nostamp, so it runs in every report run, as in every feed build, and
-        # with it the tasks between it and the feed task waiting for
-        # avocado-img-bootfiles' documents: that build through do_packagedata,
-        # its do_package_write_rpm (so the RPM of the release pkgdata now names
-        # is written), and the package SPDX task of each recipe installing it.
-        # In a new build directory its do_compile and that task's own build
-        # chain (avocado-core's and avocado-runtime's do_compile, all empty) run
-        # too. Hash equivalence restores avocado-img-bootfiles' tasks once the
-        # deploy's output matches the last run's. db-native's fetch is the
-        # scanner database's.
-        run = warm_run(self.g)
-        image = {t for t in run if t.rsplit(":", 1)[1] in self.IMAGE_TASKS + (
-            "do_package_write_rpm", "do_build", "do_stone_validate", "do_stone_bundle")}
-        self.assertEqual(image - {PN + ":do_build"},
-                         {"avocado-stone:do_deploy"} | self.REPACKAGED
-                         if LINE == "scarthgap" else set())
-        # Every recipe whose do_packagedata the run redoes writes its RPM too.
-        redone = {t.rsplit(":", 1)[0] for t in run if t.endswith(":do_packagedata")}
-        self.assertEqual({pn + ":do_package_write_rpm" for pn in redone} & run,
-                         {pn + ":do_package_write_rpm" for pn in redone})
-        self.assertEqual({t.rsplit(":", 1)[0] for t in run} - {PN, "db-native"},
-                         {"avocado-stone", "avocado-core", "avocado-runtime",
-                          "avocado-img-bootfiles", "packagegroup-avocado-extra"}
-                         if LINE == "scarthgap" else set())
-        self.assertEqual({t for t in run if t.rsplit(":", 1)[1] in IMAGE_SPDX_TASKS.split()},
-                         {"avocado-img-bootfiles:do_create_spdx",
-                          "avocado-img-bootfiles:do_create_package_spdx",
-                          "avocado-runtime:do_create_package_spdx",
-                          "packagegroup-avocado-extra:do_create_package_spdx"}
-                         if LINE == "scarthgap" else set())
-
-    def test_a_meta_target_with_a_build_spdx_task_ships_no_spdx_on_scarthgap(self):
-        # On scarthgap the feed asks for every recipe's build SPDX task, and a
-        # meta-target's follows its do_compile through the feed and images.
-        for pn in ("avocado-distro", "avocado-stone"):
-            self.assertEqual(ships_no_spdx(pn), LINE == "scarthgap", pn)
-
-    def test_far_fewer_tasks_than_waiting_for_the_targets_build(self):
-        wide = scheduled(add_recipe(feed_graph(), target_build_wiring(
-            recipe_flags(**feed_values()))))
-        self.assertLess(len(self.kept), len(wide))
-        # Its SPDX recursion read the same graph, so it too missed the run-time
-        # dependencies' documents; everything else kept is part of it.
-        missed = {t.rsplit(":", 1)[0] for t in self.kept - {PN + ":do_feed_builds"} - wide}
-        self.assertEqual(missed, set(self.RUNTIME_ONLY) if LINE == "wrynose"
-                         else {"qemuwrapper-cross"})
+    def test_the_merge_waits_for_the_default_feed_targets(self):
+        text = DISTRO.read_text()
+        for task in ("do_compile", "do_multikernel_merge"):
+            self.assertRegex(text, r'(?m)^%s\[depends\] \+= "\$\{AVOCADO_DISTRO_FEED_TASKS\}"$'
+                             % task)
+        self.assertEqual(set(distro_feed_tasks().split()), {
+            pn + ":do_build" for pn in ("avocado-core", "avocado-stone", "avocado-pkg-extra",
+                                       "avocado-pkg-sdk-all", "avocado-image-rootfs",
+                                       "avocado-image-initramfs")})
 
 
 def layer_file(pattern):
@@ -888,21 +731,6 @@ class FixtureRecipeTests(unittest.TestCase):
                 self.assertRegex(text, r'(?m)^AVOCADO_PKG_IMG_DEPTASK = "%s"$' % deptask)
             else:
                 self.assertNotIn("AVOCADO_PKG_IMG_DEPTASK", text)
-
-    def test_the_report_repackages_every_recipe_built_after_avocado_stones_deploy(self):
-        # avocado-stone's do_deploy is nostamp, so a recipe whose do_compile
-        # waits for it is rebuilt through do_packagedata on every report run.
-        waiting = sorted(
-            path.stem for path in LAYERS.glob("*/recipes-*/**/*.bb")
-            if re.search(r'(?m)^do_compile\[depends\] \+= "avocado-stone:do_deploy"$',
-                         path.read_text()))
-        self.assertEqual(waiting, ["avocado-img-bootfiles"])
-        repackage = recipe_default("AVOCADO_FEED_REPACKAGE")
-        if LINE == "scarthgap":
-            self.assertEqual(sorted(repackage.split()), waiting)
-        else:
-            # wrynose's feed asks for no image package's build.
-            self.assertIsNone(repackage)
 
     def test_avocado_stones_deploy_waits_for_the_images_and_is_nostamp(self):
         stone = layer_file("*/recipes-avocado/distro/avocado-stone.bb")

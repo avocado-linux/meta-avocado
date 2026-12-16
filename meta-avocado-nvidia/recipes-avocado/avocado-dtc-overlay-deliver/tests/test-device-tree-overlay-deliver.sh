@@ -156,7 +156,7 @@ if run_hook "$work/s1" "$work/stone.json" "$work/f1.json" >/dev/null 2>"$work/e1
 
   merged="$work/$dtb_rel"
   [[ -f "$merged" ]] || merged="$work/s1/$(basename "$dtb_rel")"
-  if [[ -f "$merged" ]] && dtc -I dtb -O dts "$merged" 2>/dev/null | grep -q 'alpha = "present"'; then
+  if [[ -f "$merged" ]] && grep -q 'alpha = "present"' < <(dtc -I dtb -O dts "$merged" 2>/dev/null); then
     ok "the overlay is actually merged into the published DTB"
   else
     bad "published DTB does not carry the overlay property (unmerged base?)"
@@ -236,7 +236,7 @@ if run_hook "$work/s4a" "$work/stone.json" "$work/f4a.json" >/dev/null 2>"$work/
   else
     bad "wrong name published (a kernel_ prefix here is deleted by the signer): $picked"
   fi
-  if dtc -I dtb -O dts "$work/s4a/tegra234-test-0005.dtb" 2>/dev/null | grep -q 'alpha = "present"'; then
+  if grep -q 'alpha = "present"' < <(dtc -I dtb -O dts "$work/s4a/tegra234-test-0005.dtb" 2>/dev/null); then
     ok "the overlay was merged into that SKU's tree"
   else
     bad "the selected tree carries no overlay"

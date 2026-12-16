@@ -122,7 +122,7 @@ EOF
 }
 
 ensure_network() {
-  if ! docker network ls --format "{{.Name}}" | grep -q "^${NETWORK}$"; then
+  if ! grep -q "^${NETWORK}$" < <(docker network ls --format "{{.Name}}"); then
     echo "Creating Docker network: $NETWORK"
     docker network create "$NETWORK"
   else
@@ -148,13 +148,13 @@ start_prserv() {
   chmod 755 "$DB_DIR"
 
   # Check if container is already running
-  if docker ps --filter "name=$CONTAINER_NAME" --filter "status=running" --quiet | grep -q .; then
+  if grep -q . < <(docker ps --filter "name=$CONTAINER_NAME" --filter "status=running" --quiet); then
     echo "PV server container is already running: $CONTAINER_NAME"
     return 0
   fi
 
   # Remove any stopped container with the same name
-  if docker ps -a --filter "name=$CONTAINER_NAME" --quiet | grep -q .; then
+  if grep -q . < <(docker ps -a --filter "name=$CONTAINER_NAME" --quiet); then
     echo "Removing existing stopped container: $CONTAINER_NAME"
     docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
   fi
@@ -193,7 +193,7 @@ start_prserv() {
   sleep 15
 
   # Verify server is running
-  if docker ps --filter "name=$CONTAINER_NAME" --filter "status=running" --quiet | grep -q .; then
+  if grep -q . < <(docker ps --filter "name=$CONTAINER_NAME" --filter "status=running" --quiet); then
     echo "✅ PV server started successfully"
     echo "   Container: $CONTAINER_NAME"
     echo "   Network: $NETWORK"
@@ -224,7 +224,7 @@ stop_prserv() {
   echo "Stopping PV server..."
 
   # Stop container
-  if docker ps --filter "name=$CONTAINER_NAME" --quiet | grep -q .; then
+  if grep -q . < <(docker ps --filter "name=$CONTAINER_NAME" --quiet); then
     echo "Stopping container: $CONTAINER_NAME"
     docker stop "$CONTAINER_NAME" || true
     echo "Container stopped (auto-removed due to --rm flag)"
@@ -234,7 +234,7 @@ stop_prserv() {
 
   # Only remove network if it's the default development network
   if [ "$NETWORK" = "$DEFAULT_NETWORK" ]; then
-    if docker network ls --format "{{.Name}}" | grep -q "^${NETWORK}$"; then
+    if grep -q "^${NETWORK}$" < <(docker network ls --format "{{.Name}}"); then
       # Check if any other containers are using the network
       CONTAINERS_ON_NETWORK=$(docker network inspect "$NETWORK" --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null || echo "")
       if [ -z "$CONTAINERS_ON_NETWORK" ]; then
@@ -261,7 +261,7 @@ status_prserv() {
   echo "  Group ID: $GROUP_ID"
 
   # Check network
-  if docker network ls --format "{{.Name}}" | grep -q "^${NETWORK}$"; then
+  if grep -q "^${NETWORK}$" < <(docker network ls --format "{{.Name}}"); then
     echo "  ✅ Network exists: $NETWORK"
 
     # Show containers on network
@@ -276,7 +276,7 @@ status_prserv() {
   fi
 
   # Check container
-  if docker ps --filter "name=$CONTAINER_NAME" --filter "status=running" --quiet | grep -q .; then
+  if grep -q . < <(docker ps --filter "name=$CONTAINER_NAME" --filter "status=running" --quiet); then
     echo "  ✅ Container running: $CONTAINER_NAME"
 
     # Check database
@@ -309,7 +309,7 @@ status_prserv() {
 
 logs_prserv() {
   echo "=== Container Logs ==="
-  if docker ps --filter "name=$CONTAINER_NAME" --quiet | grep -q .; then
+  if grep -q . < <(docker ps --filter "name=$CONTAINER_NAME" --quiet); then
     docker logs "$CONTAINER_NAME" --tail 50
   else
     echo "Container not running: $CONTAINER_NAME"

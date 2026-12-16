@@ -60,7 +60,7 @@ repos:
     url: https://github.com/avocado-linux/vendor-meta-lts-mixins
     path: meta-lts-mixins
     branch: scarthgap/rust
-    commit: eedcdc7486ff15c3510c2ceff68c87d9db141312
+    commit: dc3772e922fecbed0913fb88b5023eb354c2e70f
     layers:
       .:
 
