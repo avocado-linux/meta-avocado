@@ -553,6 +553,10 @@ and:
 
   version_keys          the versions a scan entry of a packaged build is
                         matched against (see below). On every packaged build
+  cpes                  the scanner's CPE strings for this build. They record
+                        the identity used to match CVEs and are kept verbatim,
+                        sorted and de-duplicated. Omitted when the scan gave
+                        none. Alternate builds carry their own
   coverage              "scanned": "cves" lists its CVEs at the report's
                         status, an empty list being clean at that status.
                         "no-cve-record": scanned, and every entry for it came

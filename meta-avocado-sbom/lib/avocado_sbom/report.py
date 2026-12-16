@@ -370,6 +370,7 @@ class Coverage:
     identified builds with a CPE or product in a usable entry
     unpatched  builds with a merged Unpatched issue before status filtering
     versions   build id -> the versions of this build those entries name
+    cpes       build id -> the CPEs those entries list
     """
 
     def __init__(self):
@@ -379,6 +380,7 @@ class Coverage:
         self.identified = set()
         self.unpatched = set()
         self.versions = {}
+        self.cpes = {}
 
     @property
     def no_record(self):
@@ -572,10 +574,13 @@ def read_cve_data(manifests, builds, stats, status="Unpatched", summary=True,
                 coverage.matched.add(name)
 
             products = _entry_products(entry)
-            cpes = entry.get("cpes")
-            if products or (isinstance(cpes, list) and any(
-                isinstance(cpe, str) and cpe.strip() for cpe in cpes
-            )):
+            raw_cpes = entry.get("cpes")
+            cpes = [
+                cpe for cpe in raw_cpes if isinstance(cpe, str) and cpe.strip()
+            ] if isinstance(raw_cpes, list) else []
+            if cpes:
+                coverage.cpes.setdefault(name, set()).update(cpes)
+            if products or cpes:
                 coverage.identified.add(name)
             trusted = trusts_compiled_sources(name, products, compiled_sources)
             issues = []
@@ -1047,6 +1052,9 @@ def _assemble(manifests, builds, packages, stats, machine, status, summary,
             record["coverage"] = COVERAGE_NO_RECORD
         else:
             record["coverage"] = COVERAGE_UNSCANNED
+
+        if bid in coverage.cpes:
+            record["cpes"] = sorted(coverage.cpes[bid])
 
         counts = dict.fromkeys(PACKAGE_COVERAGE_COUNTERS, 0)
         count = package_counts[bid]
