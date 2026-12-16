@@ -515,6 +515,12 @@ cp "$work/c8/token" "$s/token"
 run "$s" || bad "qtee-auto-degrade script exit"
 grep -q "^VAR_UNLOCK_METHOD=argon2id$" "$s/posture" && ok "auto falls back to the derived key when the qtee slot fails" || bad "posture: $(cat "$s/posture" 2>/dev/null)"
 
+if grep -Eq '^var-hwkey new|^cryptsetup (luksKillSlot|luksAddKey|token (import|remove))' "$s/log"; then
+  bad "auto modified the keyslots after a failed derive"
+else
+  ok "auto preserves the existing token and keyslots for retry or rollback"
+fi
+
 # --- LUKS2 metadata size (AVOCADO_VAR_LUKS2_METADATA_SIZE) ---
 cp "$script" "$work/sd/cryptsetup-var.sh"
 # Default (placeholder unsubstituted): cryptsetup's own size, no flag.

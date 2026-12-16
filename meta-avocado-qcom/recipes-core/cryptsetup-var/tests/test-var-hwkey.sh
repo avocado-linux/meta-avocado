@@ -34,7 +34,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/varlib" "$work/run" "$work/tas/qcm6490"
 touch "$work/tas/qcm6490/FD02C9DA-306C-48C7-A49C-BBD827AE86EE.mbn"
-export PATH="$work/bin:$PATH" LOG="$work/log" TMPDIR="$work/run" \
+export PATH="$work/bin:$PATH" LOG="$work/log" TMPDIR="$work/run" AVOCADO_QTEE_RUN="$work/run" \
   AVOCADO_QTEE_VAR_LIB="$work/varlib" AVOCADO_QTEE_TA_DIR="$work/tas" \
   AVOCADO_QTEE_LOG="$work/supplicant.log" SECRET="$work/device-secret" PROBE_FAILS="$work/probe-fails"
 store="$work/varlib/tee/qtee_supplicant"
@@ -86,8 +86,8 @@ AVOCADO_QTEE_DEV="$work/no-tee" sh "$backend" probe && bad "probe passed without
 AVOCADO_QTEE_DEV="$work/tas" sh "$backend" probe && bad "probe accepted a directory as the TEE device" || ok "probe wants a character device"
 export AVOCADO_QTEE_DEV=/dev/zero
 sh "$backend" probe && ok "probe passes with the TEE device, tools and the TA present" || bad "probe failed with everything present"
-mv "$work/tas/qcm6490" "$work/tas/other-soc-missing" && rm "$work/tas/other-soc-missing/"*
-sh "$backend" probe && bad "probe passed without the PKCS#11 TA" || ok "probe refuses when the PKCS#11 TA is not installed"
+mv "$work/tas/qcm6490" "$work/tas/other-soc-missing"
+sh "$backend" probe && bad "probe passed without the PKCS#11 TA" || ok "probe refuses a TA for a different chipset"
 rm -rf "$work/tas/other-soc-missing"
 mkdir -p "$work/tas/qcm6490" && touch "$work/tas/qcm6490/FD02C9DA-306C-48C7-A49C-BBD827AE86EE.mbn"
 [ "$(sh "$backend" name)" = qtee ] && ok "backend name is qtee" || bad "name: $(sh "$backend" name)"
@@ -113,6 +113,22 @@ echo 3 >"$PROBE_FAILS"
 sh "$backend" derive "$work/blob" | cmp -s - "$work/pass" && ok "failed polls while the TA loads leave the passphrase clean" || bad "poll output leaked into the passphrase"
 [ "$(cat "$PROBE_FAILS")" = 0 ] && ok "derive waited through the failed polls" || bad "polls left: $(cat "$PROBE_FAILS")"
 [ "$(grep -c "supplicant start" "$LOG")" -eq "$(grep -c "supplicant stop" "$LOG")" ] && ok "every supplicant started was stopped" || bad "supplicant start/stop: $(grep -c start "$LOG")/$(grep -c stop "$LOG")"
+
+# A TA that never loads (e.g. signing mismatch) gets one polling budget per
+# boot. Accelerate the client's sleep only, leaving the supplicant stub alone.
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ "$1" = 0.5 ] || exec /bin/sleep "$@"\n' >"$work/bin/sleep"
+chmod +x "$work/bin/sleep"
+echo 20 >"$PROBE_FAILS"
+sh "$backend" derive "$work/blob" >"$work/out" 2>"$work/error" && bad "unavailable TA derived a key" || ok "TA readiness times out"
+[ ! -s "$work/out" ] && [ ! -e "$store" ] && grep -q 'TA did not answer' "$work/error" && ok "timeout scrubs storage and reports failure" || bad "timeout cleanup or diagnostic"
+: >"$LOG"
+sh "$backend" probe && bad "probe ignored timeout" || ok "probe remembers timeout"
+sh "$backend" new "$work/retry" 2>/dev/null && bad "retried unavailable TA" || ok "new refuses after timeout"
+[ ! -s "$LOG" ] && ok "no second supplicant or poll" || bad "repeated TA attempt"
+mkdir "$work/next-boot"
+AVOCADO_QTEE_RUN="$work/next-boot" sh "$backend" derive "$work/blob" | cmp -s - "$work/pass" && ok "next boot retries the original token" || bad "timeout persisted across boots"
+rm "$work/bin/sleep" "$work/run/avocado-qtee-unavailable"
 
 # --- refusals ---
 # One base64 character changed inside a record: QTEE's integrity check refuses.

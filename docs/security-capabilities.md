@@ -119,7 +119,7 @@ checks `/etc/avocado/var-encrypt` itself before calling `cryptsetup-var.sh`.
 |---|---|---|
 | i.MX 8M | Argon2id recovery key (SoC UID) + keyslot from a CAAM black key, blob stored as an `avocado-hwkey` LUKS2 token | CAAM-derived passphrase, Argon2id fallback |
 | i.MX 9 | SoC-UID-derived Argon2id | same key (ELE backend pending) |
-| QCS6490 / QCM6490 | Argon2id recovery key (SoC serial) + keyslot from a key held by the QTEE PKCS#11 TA, its encrypted storage stored as an `avocado-hwkey` LUKS2 token | QTEE-derived passphrase, Argon2id fallback |
+| QCS6490 / QCM6490 | Argon2id recovery key (SoC serial) + optional keyslot from a key held by the QTEE PKCS#11 TA, its encrypted storage stored as an `avocado-hwkey` LUKS2 token | Argon2id by default, QTEE first when enrolled |
 | Jetson | Argon2id recovery key + TPM2 keyslot sealed to the OP-TEE fTPM (PCR 7) | TPM2 token, Argon2id fallback |
 | qemu / x86 | Argon2id (+ swtpm / TPM2 where present) | as Jetson |
 
@@ -133,6 +133,14 @@ extra partition, travels with the container), opens with it on later boots and
 falls back to the Argon2id recovery slot when the engine refuses. The i.MX 8M
 backend wraps NXP's `caam-keygen`/`caam-crypt`: a CCM black key that CAAM only
 ever holds encrypted, the passphrase being AES-256-CBC of a fixed block under it.
+
+**QCS6490 QTEE opt-in.** Default builds omit the backend and the proprietary
+TA. Set `AVOCADO_QTEE_VAR_KEY = "1"` in the build configuration only after
+reviewing distribution of the test-signed TA under the Qualcomm No-Login
+Binary License. Keep the license PDF with the binary. Runtime `auto` can
+enrol it on an opted-in image. Explicit `qtee` also requires a CLI that
+accepts that value.
+
 The QCS6490 backend (`qtee`) uses the PKCS#11 TA Qualcomm signs for QTEE: in the
 initramfs it runs `qtee_supplicant` on scratch storage, has the TA generate a
 non-extractable HMAC key, and packs the TA's storage files - which QTEE encrypts
@@ -143,6 +151,15 @@ token; a container created before that keeps its 16 KiB header and its other
 keyslots. The RPMB listener is not installed, so QTEE never reaches RPMB.
 Posture publishes `avocado_var_hwkey` = backend name or `no`, and warns when a
 device that has the keyslot opened without it.
+
+The TA signature must be accepted by the device in its current secure-boot
+state. A fused device may reject the test signature. Verify unlock with
+existing storage before changing the TA, firmware or secure-boot state, and
+keep the backend in subsequent images. A readiness timeout disables further
+attempts for this boot. Under `auto`, a failed unlock preserves the token for
+retry or rollback and tries other slots. Once the derived slot has been
+retired, a device without another working automatic slot needs operator
+recovery. Explicit `qtee` fails closed.
 
 **Operator recovery key (`var.recovery`).** Every keyslot above is bound to
 the device: a dead SoC takes `/var` with it. `runtimes.<r>.var.recovery` names
@@ -280,7 +297,7 @@ or a hardware/virtual TPM as the sealing device for `encrypted-var`.
 | qemuarm64 / qemux86-64 | built | — | — | `by-partlabel/var` | fTPM / swtpm |
 | intel-x86-64-v* | — (`tpm2` only) | — | — | `by-partlabel/var` | |
 | raspberrypi* | — (declares `""`) | — | — | `/dev/mmcblk0p3` | MBR, no dm-crypt fragment yet |
-| rb3gen2, rubikpi3 | built | — | built | `by-partlabel/avocado` | UKI boot: root hash in each slot's UKI command line, per-slot `system_hash_a/b`; key from the SoC serial (`qcom-socinfo` built in) + `qtee` hardware keyslot (QTEE PKCS#11 TA, 64k LUKS2 metadata); a board with a TPM sets `tpm2` (Qualcomm firmware measures nothing, so `AVOCADO_VAR_TPM2_PCRS=""`: TPM-bound keyslot) |
+| rb3gen2, rubikpi3 | built | — | built | `by-partlabel/avocado` | UKI boot: root hash in each slot's UKI command line, per-slot `system_hash_a/b`; key from the SoC serial (`qcom-socinfo` built in) + optional `qtee` hardware keyslot (QTEE PKCS#11 TA, 64k LUKS2 metadata); a board with a TPM sets `tpm2` (Qualcomm firmware measures nothing, so `AVOCADO_VAR_TPM2_PCRS=""`: TPM-bound keyslot) |
 
 ## 4. What a `complete` build means
 

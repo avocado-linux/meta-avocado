@@ -54,12 +54,12 @@ AVOCADO_VAR_PART_DEV = "/dev/disk/by-partlabel/avocado"
 # shared default var-key.sh (Argon2id over /sys/devices/soc0/serial_number,
 # which Qualcomm's socinfo driver exposes). Declaring builds the tooling (dm-crypt
 # in the kernel via avocado-linux-qcom.inc, cryptsetup-var in the initramfs);
-# a runtime turns it on with avocado.yaml var.encrypt. The hardware keyslot is
-# QTEE's: the cryptsetup-var bbappend installs the qtee backend (var.hardware
-# auto or qtee), a key the PKCS#11 TA holds and only this SoC can use. Boards
+# a runtime turns it on with avocado.yaml var.encrypt. The optional QTEE backend
+# requires a separately authorised, test-signed PKCS#11 TA. Boards
 # with a discrete TPM add tpm2 in their own conf once the TPM is reachable
 # from the initramfs. See docs/security-capabilities.md.
 AVOCADO_SECURITY_CAPABILITIES ?= "encrypted-var"
+AVOCADO_QTEE_VAR_KEY ?= "0"
 # A 64 KiB LUKS2 metadata copy instead of cryptsetup's 16 KiB. The header size
 # is fixed when /var is first encrypted and no update can grow it, and the QTEE
 # hardware keyslot (cryptsetup-var's qtee backend) keeps a ~24 KiB blob in it - more

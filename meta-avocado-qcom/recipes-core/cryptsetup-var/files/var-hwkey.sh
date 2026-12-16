@@ -25,6 +25,7 @@ TEE_DEV=${AVOCADO_QTEE_DEV:-/dev/tee0}
 TA_UUID=FD02C9DA-306C-48C7-A49C-BBD827AE86EE
 TA_DIR=${AVOCADO_QTEE_TA_DIR:-/usr/lib/qtee-tas}
 SUPPLICANT_LOG=${AVOCADO_QTEE_LOG:-/run/avocado-qtee-supplicant.log}
+TA_FAILED=${AVOCADO_QTEE_RUN:-/run}/avocado-qtee-unavailable
 MOUNTS=${AVOCADO_QTEE_MOUNTS:-/proc/self/mounts}
 # Relative to VAR_LIB, the only places a blob may write.
 STORES="tee/qtee_supplicant qtee_supplicant/vendor/tzstorage"
@@ -84,7 +85,10 @@ start_supplicant() {
   until qtee-var-key probe >/dev/null 2>&1; do
     i=$((i + 1))
     if [ "$i" -ge 20 ] || ! kill -0 "$supplicant_pid" 2>/dev/null; then
-      echo "var-hwkey: the QTEE PKCS#11 TA did not answer" >&2
+      # Cache only exhausted readiness attempts. Never infer from a timeout
+      # that the LUKS token is stale or that it is safe to replace the key.
+      : >"$TA_FAILED"
+      echo "var-hwkey: the QTEE PKCS#11 TA did not answer, check TA signing and secure boot" >&2
       return 1
     fi
     sleep 0.5
@@ -148,12 +152,16 @@ unpack() { # unpack <in>
 }
 
 case "${1:-}" in
+  probe | new | derive) [ ! -e "$TA_FAILED" ] || exit 1 ;;
+esac
+
+case "${1:-}" in
   probe)
     [ -c "$TEE_DEV" ] || exit 1
     for t in qtee_supplicant qtee-var-key gzip openssl; do
       command -v "$t" >/dev/null 2>&1 || exit 1
     done
-    ls "$TA_DIR"/*/"$TA_UUID.mbn" >/dev/null 2>&1 || exit 1
+    [ -f "$TA_DIR/qcm6490/$TA_UUID.mbn" ] || exit 1
     ;;
   name)
     echo qtee
