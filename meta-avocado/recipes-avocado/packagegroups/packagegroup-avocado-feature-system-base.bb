@@ -55,3 +55,8 @@ RDEPENDS:${PN} = " \
   vim \
   which \
 "
+
+# Recipes with no RISC-V port (COMPATIBLE_HOST:riscv64 = "null" in oe-core /
+# meta-oe): dropped from the group on RISC-V machines only.
+SYSTEM_BASE_NO_RISCV = "ltrace nodejs"
+RDEPENDS:${PN}:remove = "${@d.getVar('SYSTEM_BASE_NO_RISCV') if d.getVar('TARGET_ARCH').startswith('riscv') else ''}"
