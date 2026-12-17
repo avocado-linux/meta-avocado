@@ -23,6 +23,29 @@ export GOTOOLCHAIN = "local"
 
 inherit go-mod go-mod-update-modules
 
+# go install extracts into the module cache only the modules the build imports,
+# and that set depends on the target: on arm64 and amd64 a dependency pulls in
+# golang.org/x/sys, on riscv64 nothing does. ${BPN}-licenses.inc checksums the
+# LICENSE of every module in go.mod, so do_populate_lic failed on riscv64.
+# Extract every module the recipe fetched (${BPN}-go-mods.inc) from the cache
+# do_fetch filled. A module zip carries its <path>@<version>/ prefix, so
+# extracting it into GOMODCACHE is what go does; go itself won't here (offline it
+# refuses the cache, which holds no .info files, and a bare `go mod download`
+# also wants go.mod entries the recipe never fetches).
+python do_extract_all_gomods() {
+    import glob, os, zipfile
+    cache = d.getVar('GOMODCACHE')
+    dl = os.path.join(cache, 'cache', 'download')
+    for zpath in glob.glob(os.path.join(dl, '**', '@v', '*.zip'), recursive=True):
+        mod = os.path.relpath(os.path.dirname(os.path.dirname(zpath)), dl)
+        ver = os.path.basename(zpath)[:-len('.zip')]
+        if os.path.isdir(os.path.join(cache, '%s@%s' % (mod, ver))):
+            continue  # go install already extracted it
+        with zipfile.ZipFile(zpath) as z:
+            z.extractall(cache)
+}
+addtask extract_all_gomods after do_compile before do_populate_lic
+
 # The unit and the configuration belong to whatever runs the broker, so this
 # package ships the binary only. go.bbclass installs into ${bindir}; the
 # server is a daemon, so it goes in ${sbindir}.
