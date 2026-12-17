@@ -82,7 +82,7 @@ DRY_RUN_CASES = {
         _p(k, "stone-provision-sd.sh"): _sh(
             _DD_PROFILES, _p(k, "stone-provision-sd.sh")
         )
-        for k in ("alif", "rzv2n", "nanopi", "opi5")
+        for k in ("alif", "rzv2n", "nanopi", "opi5", "mpfs")
     },
 }
 

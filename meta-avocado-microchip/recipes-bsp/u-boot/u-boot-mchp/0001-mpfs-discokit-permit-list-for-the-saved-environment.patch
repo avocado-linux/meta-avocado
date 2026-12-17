@@ -1,0 +1,45 @@
+From 8b567424de5e5e4b045333a6888fbad55c477a1d Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Thu, 17 Dec 2026 13:29:29 -0500
+Subject: [PATCH] mpfs: discokit: permit list for the saved environment
+
+With CONFIG_ENV_WRITEABLE_LIST only the A/B slot state (and the MAC
+addresses the board code persists) is taken from the saved
+environment; the boot flow comes from the compiled-in default.
+
+Upstream-Status: Inappropriate [Avocado boot flow]
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ include/configs/microchip_mpfs_discokit.h | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/include/configs/microchip_mpfs_discokit.h b/include/configs/microchip_mpfs_discokit.h
+index 43b04e66..d899f76f 100644
+--- a/include/configs/microchip_mpfs_discokit.h
++++ b/include/configs/microchip_mpfs_discokit.h
+@@ -56,6 +56,25 @@
+ 		"done; " \
+ 	"fi;\0 " \
+ 
++/*
++ * With CONFIG_ENV_WRITEABLE_LIST (Avocado), only these variables are taken
++ * from the saved environment on the microSD; everything else - the boot flow
++ * included - comes from the default environment compiled into U-Boot (and so
++ * changes with the HSS payload). A writable environment that could redefine
++ * bootcmd would bypass whatever the boot chain enforces. Keep in sync with
++ * the stone manifest's update.activate/rollback/commit and the boot flow.
++ */
++#define CFG_ENV_FLAGS_LIST_STATIC \
++	"avocado_boot_slot:sw," \
++	"avocado_boot_tries:dw," \
++	"avocado_boot_disk:sw," \
++	"a.avocado_platform:sw," \
++	"a.avocado_architecture:sw," \
++	"b.avocado_platform:sw," \
++	"b.avocado_architecture:sw," \
++	"ethaddr:mw," \
++	"eth1addr:mw"
++
+ #if !defined(CONFIG_FIT_SIGNATURE)
+ #include <config_distro_bootcmd.h>
+ 

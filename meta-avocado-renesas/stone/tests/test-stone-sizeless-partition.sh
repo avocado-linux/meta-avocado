@@ -36,6 +36,7 @@ EOF
 # (the rockchip script rounds to 4 MiB and counts 512-byte sectors)
 cases=(
   "meta-avocado-renesas/stone/rzv2n-sr-som size_mib size_to_mib 64 4"
+  "meta-avocado-microchip/stone/mpfs-disco-kit size_mib size_to_mib 64 4"
   "meta-avocado-alif/stone/alif-e8-devkit size_kib size_to_kib 65536 4096"
   "meta-avocado-stm/stone/stm32mp25-dk size_kib size_to_kib 65536 4096"
   "meta-avocado-rockchip/stone/orangepi-5-plus size_sec size_to_sectors 131072 8192"
@@ -95,5 +96,5 @@ for c in "${cases[@]}"; do
 done
 
 echo
-echo "passed: $pass  failed: $fail  (checks: $ran/16 run)"
-[ "$fail" -eq 0 ] && [ "$ran" -eq 16 ]
+echo "passed: $pass  failed: $fail  (checks: $ran/20 run)"
+[ "$fail" -eq 0 ] && [ "$ran" -eq 20 ]
