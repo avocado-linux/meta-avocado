@@ -789,3 +789,4 @@ To add a new machine called `acme-widget`:
 | `imx93-frdm` | `meta-avocado-nxp` | U-Boot | img, sd, uuu-emmc | NXP FRDM-IMX93, FAT boot + GPT-AB |
 | `rzv2n-sr-som` | `meta-avocado-renesas` | U-Boot (TF-A FIP) | sd, emmc, serial | SolidRun RZ/V2N SoM, FAT boot + GPT-AB on eMMC or microSD, U-Boot USB mass storage |
 | `stm32mp25-dk` | `meta-avocado-stm` | U-Boot (TF-A FIP + OP-TEE) | sd, emmc, serial | ST STM32MP257F-DK, FAT boot + GPT-AB, USB-DFU bootstrap |
+| `mpfs-disco-kit` | `meta-avocado-microchip` | U-Boot (HSS payload) | sd | Microchip PolarFire SoC Discovery Kit (RISC-V), FAT boot + GPT-AB on microSD, HSS in eNVM |

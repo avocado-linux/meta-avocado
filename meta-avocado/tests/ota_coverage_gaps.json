@@ -50,6 +50,9 @@
     "bootloader": "QSPI boot firmware and UEFI are not updated: needs the UEFI capsule path",
     "kernel_dtb": "A_kernel-dtb/B_kernel-dtb are not in os_artifacts: the device tree changes only on a reflash"
   },
+  "stone-mpfs-disco-kit": {
+    "payload": "the HSS payload (U-Boot) is one partition the HSS finds by type GUID, and no update writes it: an OS update carries boot and rootfs only. Close with rzv2n-sr-som's pattern (the payload in each boot slot, applied by U-Boot before booting it), gated on a declared version change rather than on bytes"
+  },
   "stone-nanopi-r5s": {
     "idbloader": "single-copy bootloader at a fixed offset; needs a power-loss-safe update path",
     "uboot_itb": "single-copy bootloader at a fixed offset; needs a power-loss-safe update path"

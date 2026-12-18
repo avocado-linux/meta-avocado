@@ -94,6 +94,7 @@ _STONE_DIRS = {
     "nanopi": "meta-avocado-rockchip/stone/nanopi-r5s",
     "opi5": "meta-avocado-rockchip/stone/orangepi-5-plus",
     "stm": "meta-avocado-stm/stone/stm32mp25-dk",
+    "mpfs": "meta-avocado-microchip/stone/mpfs-disco-kit",
     "syna": "meta-avocado-synaptics/stone/avocado",
     "rb3": "meta-avocado-qcom/stone/rb3gen2",
     "rubik": "meta-avocado-qcom/stone/rubikpi3",
@@ -133,6 +134,7 @@ CLASSIFICATION = {
     _p("nanopi", "stone-provision-ums.sh"): ("library", ()),
     _p("opi5", "stone-provision-sd.sh"): ("library", ()),
     _p("stm", "stone-provision-sd.sh"): ("library", ()),
+    _p("mpfs", "stone-provision-sd.sh"): ("library", ()),
     _p("imx", "stone-provision-sd.sh"): ("library", (_ARCHIVE_TO_FILE,)),
     _p("imx", "stone-provision-ums.sh"): ("library", ()),
     _p("imx", "stone-provision-uuu-emmc.sh"): (
