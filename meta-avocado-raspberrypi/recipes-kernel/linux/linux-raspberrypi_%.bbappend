@@ -1,3 +1,24 @@
+require recipes-kernel/linux/cve-exclusion.inc
+
+# The Raspberry Pi kernel trees do not contain AUFS.
+CVE_STATUS[CVE-2020-11935] = "not-applicable-config: AUFS is absent from the Raspberry Pi kernel"
+
+# This CVE covers Chrome's V8 engine.
+CVE_STATUS[CVE-2023-3079] = "not-applicable-config: Chrome's V8 engine is outside the kernel"
+
+# The list is curated for linux-yocto. An entry fixed in a release newer than
+# this kernel's version says nothing about this tree (backports included), so
+# drop it and let the kernel CNA's stable-series ranges decide.
+python () {
+    import re
+    kernel = d.getVar('LINUX_VERSION')
+    fixed_from = re.compile(r'(?:fixed-version|cpe-stable-backport): Fixed from (?:version )?v?(\d[\w.]*)')
+    for cve, status in (d.getVarFlags('CVE_STATUS') or {}).items():
+        m = fixed_from.match(status) if isinstance(status, str) else None
+        if kernel and m and bb.utils.vercmp_string_op(m.group(1), kernel, '>'):
+            d.delVarFlag('CVE_STATUS', cve)
+}
+
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
 SRC_URI:append = " \
