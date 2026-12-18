@@ -96,10 +96,12 @@ has_tpm2_token() {
 
 # Optional hardware key backend: var-hwkey.sh next to this script, installed by
 # a vendor layer for machines with a key-wrapping engine but no TPM (CAAM on
-# i.MX 8M). It supplies the passphrase of a second keyslot; the Argon2id keyslot
-# stays as the recovery path exactly as with the TPM2 token. Contract:
+# i.MX 8M, the QTEE PKCS#11 TA on Qualcomm QCS6490). It supplies the passphrase
+# of a second keyslot; the Argon2id keyslot stays as the recovery path exactly
+# as with the TPM2 token. Contract:
 #   var-hwkey.sh probe               exit 0 when the engine is usable right now
-#   var-hwkey.sh name                backend name for posture (e.g. "caam")
+#   var-hwkey.sh name                backend name: posture, and the var.hardware
+#                                    value that requires it (one of HWKEY_BACKENDS)
 #   var-hwkey.sh new    <blob-file>  make a device-bound blob, write it as one text line
 #   var-hwkey.sh derive <blob-file>  print the passphrase that blob yields here
 # The blob is public: it yields the passphrase only on the SoC that made it. It
@@ -107,6 +109,11 @@ has_tpm2_token() {
 # container and needs no extra partition or writable filesystem.
 HWKEY_SCRIPT="${SCRIPT_DIR}/var-hwkey.sh"
 HWKEY_TOKEN_TYPE="avocado-hwkey"
+# The var.hardware values that name a hardware key backend. Requiring one means
+# the backend installed here must answer to that name: var.hardware=caam on a
+# Qualcomm board (whose backend is qtee) is a requirement this device cannot
+# meet, and is refused like a CAAM that is down.
+HWKEY_BACKENDS="caam qtee"
 
 # Every open links the volume key into root's user keyring under this name.
 # Nothing in the running system can reproduce a keyslot passphrase (the
@@ -119,8 +126,8 @@ VK_LINK="--link-vk-to-keyring @u::%user:cryptsetup:var"
 RECOVERY_TOKEN_TYPE="avocado-recovery"
 
 # avocado.yaml runtimes.<r>.var.hardware, written by avocado-cli next to the
-# var-encrypt marker only when it is not the default "auto": caam|tpm2 = that
-# engine must hold a keyslot, refuse to boot on the derived key if it cannot;
+# var-encrypt marker only when it is not the default "auto": caam|qtee|tpm2 =
+# that engine must hold a keyslot, refuse to boot on the derived key if it cannot;
 # none = never enrol a hardware keyslot (the operator's recovery key is the
 # second slot; avocado-cli refuses "none" without one).
 VAR_HARDWARE=$(cat /etc/avocado/var-hardware 2>/dev/null || echo auto)
@@ -171,7 +178,7 @@ case "$LUKS2_METADATA_SIZE" in
 esac
 METADATA_OPT=${LUKS2_METADATA_SIZE:+--luks2-metadata-size $LUKS2_METADATA_SIZE}
 
-# An explicit var.hardware=caam|tpm2 is a promise that /var is reachable only
+# An explicit var.hardware=caam|qtee|tpm2 is a promise that /var is reachable only
 # through that engine's keyslot. Wherever the promise cannot be kept, leaving
 # the boot on the derived key is precisely the fallback the mode exists to
 # refuse: tear the mapping down - the enrolments run after the open, so /var
@@ -192,10 +199,20 @@ fail_closed() { # fail_closed <reason>
   exit 1
 }
 
+# True when var.hardware names a hardware key backend (caam, qtee) rather than
+# auto, none or tpm2.
+hwkey_required() {
+  case " $HWKEY_BACKENDS " in
+    *" $VAR_HARDWARE "*) return 0 ;;
+  esac
+  return 1
+}
+
 # A hardware unlock or enrolment that did not work out: fatal when that engine
 # is the explicitly required one, a reported degradation under "auto".
+# <mode> is tpm2, or hwkey for whichever hardware key backend var.hardware names.
 degrade_or_fail() { # degrade_or_fail <mode-that-requires-it> <reason>
-  if [ "$VAR_HARDWARE" = "$1" ]; then
+  if [ "$VAR_HARDWARE" = "$1" ] || { [ "$1" = hwkey ] && hwkey_required; }; then
     fail_closed "$2"
   fi
   echo "cryptsetup-var: $2 - retaining Argon2id keyslot" >&2
@@ -206,12 +223,6 @@ degrade_or_fail() { # degrade_or_fail <mode-that-requires-it> <reason>
 # derived key; OnFailure= takes the boot to emergency.
 check_required_hardware() {
   case "$VAR_HARDWARE" in
-    caam)
-      if ! hwkey_available; then
-        echo "cryptsetup-var: var.hardware=caam but the CAAM key backend is not usable on this device - refusing to fall back to the derived key" >&2
-        exit 1
-      fi
-      ;;
     tpm2)
       i=0
       while [ ! -e "$TPM_DEV" ] && [ "$i" -lt 15 ]; do
@@ -225,8 +236,14 @@ check_required_hardware() {
       ;;
     auto | none) ;;
     *)
-      echo "cryptsetup-var: unknown var.hardware '$VAR_HARDWARE' - refusing to guess" >&2
-      exit 1
+      if ! hwkey_required; then
+        echo "cryptsetup-var: unknown var.hardware '$VAR_HARDWARE' - refusing to guess" >&2
+        exit 1
+      fi
+      if ! hwkey_available || [ "$("$HWKEY_SCRIPT" name 2>/dev/null)" != "$VAR_HARDWARE" ]; then
+        echo "cryptsetup-var: var.hardware=$VAR_HARDWARE but no usable $VAR_HARDWARE key backend on this device - refusing to fall back to the derived key" >&2
+        exit 1
+      fi
       ;;
   esac
 }
@@ -406,8 +423,8 @@ open_var() {
     fi
     rm -f "$_hwpass"
     # A hardware token exists, so this is not the first-enrolment boot and
-    # the Argon2id open below is the fallback caam mode refuses.
-    if [ "$VAR_HARDWARE" = caam ]; then
+    # the Argon2id open below is the fallback a hardware key mode refuses.
+    if hwkey_required; then
       fail_closed "the hardware keyslot did not open /var"
     fi
     echo "cryptsetup-var: hardware key unavailable - trying the other keyslots" >&2
@@ -488,7 +505,7 @@ ensure_fs() {
 # its engine answers. Same posture as the TPM2 enroll: idempotent, best-effort,
 # runs every boot so a device whose engine came up late still gets enrolled.
 # Under var.hardware=auto a failure leaves /var on the Argon2id keyslot rather
-# than failing the unit; under var.hardware=caam it is fatal, because that mode
+# than failing the unit; under var.hardware=caam|qtee it is fatal, because that mode
 # promises the boot never ends on the derived key.
 # The passphrase is high-entropy engine output, so the keyslot uses a cheap
 # PBKDF2 like systemd-cryptenroll does for TPM2 slots; the Argon2id cost stays
@@ -497,14 +514,14 @@ ensure_hwkey_enroll() {
   [ "$VAR_HARDWARE" != none ] || return 0
   if [ ! -x "$HWKEY_SCRIPT" ]; then
     # Silent under auto: most machines ship no backend at all.
-    if [ "$VAR_HARDWARE" = caam ]; then
+    if hwkey_required; then
       fail_closed "no hardware key backend is installed"
     fi
     return 0
   fi
   has_hwkey_token && return 0
   if ! hwkey_available; then
-    degrade_or_fail caam "the hardware key engine is not usable"
+    degrade_or_fail hwkey "the hardware key engine is not usable"
     return 0
   fi
   _blob=$(mktemp -p /run)
@@ -523,13 +540,13 @@ ensure_hwkey_enroll() {
       else
         echo "cryptsetup-var: token import failed - removing keyslot $_slot" >&2
         cryptsetup luksKillSlot --key-file "$KEY_FILE" --batch-mode "$VAR_DEV" "$_slot" 2>/dev/null || true
-        degrade_or_fail caam "the hardware key token import failed"
+        degrade_or_fail hwkey "the hardware key token import failed"
       fi
     else
-      degrade_or_fail caam "the hardware keyslot add failed"
+      degrade_or_fail hwkey "the hardware keyslot add failed"
     fi
   else
-    degrade_or_fail caam "the hardware key backend could not produce a blob"
+    degrade_or_fail hwkey "the hardware key backend could not produce a blob"
   fi
   rm -f "$_blob" "$_blob.json" "$_pass"
   return 0
