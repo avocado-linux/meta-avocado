@@ -1,3 +1,8 @@
+require recipes-kernel/linux/cve-exclusion.inc
+
+# The Raspberry Pi kernel trees do not contain AUFS.
+CVE_STATUS[CVE-2020-11935] = "not-applicable-config: AUFS is absent from the Raspberry Pi kernel"
+
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
 SRC_URI:append = " \
