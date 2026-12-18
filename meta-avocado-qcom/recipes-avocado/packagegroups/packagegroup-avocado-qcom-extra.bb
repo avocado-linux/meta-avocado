@@ -34,10 +34,11 @@ RDEPENDS:${PN} = " \
 # -- but nothing in the feed could open it. Feed-only like everything else here;
 # the BSP extension or a user extension installs it. Trimmed to one target arch
 # and a headless PACKAGECONFIG in kas/vendor/qcom.yml.
-# avocado-bls is feed-only like everything else here; it is what clears
-# systemd-boot's boot-assessment counter after a good boot, from the stone
-# manifest's update.commit actions, and every board on this SoC boots the same
-# way. Named here rather than in MACHINE_ESSENTIAL_EXTRA_RDEPENDS because that
+# avocado-bls clears systemd-boot's boot-assessment counter after a good boot,
+# from the stone manifest's update.commit actions. The device gets it from the
+# rootfs (packagegroup-avocado-rootfs.bbappend) and the initramfs; listing it
+# here as well keeps it in the BSP extension until that copy is dropped.
+# Named here rather than in MACHINE_ESSENTIAL_EXTRA_RDEPENDS because that
 # variable feeds packagegroup-core-boot, a *Yocto image* concept: avocado's
 # runtime rootfs is assembled by avocado-cli from its own package list, so a
 # recipe named only there is never built into the feed and never installed.
