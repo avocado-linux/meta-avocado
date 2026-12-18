@@ -202,6 +202,24 @@ RPROVIDES:packagegroup-avocado-initramfs-modules-oot = "packagegroup-avocado-ini
 RDEPENDS:packagegroup-avocado-rootfs-modules-oot = "nvidia-kernel-oot-base"
 RDEPENDS:packagegroup-avocado-initramfs-modules-oot = ""
 
+# L4T denylists the out-of-tree tegra-se, tegra-se-kds and tegra-se-nvrng
+# modules in modprobe.d, so NVIDIA's own image never loads them. Upstream moved
+# tegra-se and tegra-se-nvrng out of the base group in OE4T commit c35f6e6d
+# (BSP 39.2.2); tegra-se-kds is only pulled in through tegra-se and follows it.
+#
+# The removal is on the aggregate's dependency list, not on the shared
+# TEGRA_OOT_BASE_DRIVERS: that variable also feeds the all-drivers list, and the
+# module packages must stay built and published for explicit installs.
+# :remove compares expanded tokens, so the names go through the prefix variable;
+# an unprefixed spelling matches nothing and the build still succeeds.
+#
+# devtool-debt: removes names the vendored base group lists at the current pin.
+# Ceiling: valid only while the pin in kas/vendor/nvidia.yml lists these modules
+# in its base group.
+# Upgrade trigger: a pin that moves them out (the BSP 39.2.2 bump), which
+# deletes this block and test_nvidia_kernel_oot_base.py.
+RDEPENDS:${PN}-base:remove = "${KERNEL_MODULE_PACKAGE_PREFIX}kernel-module-tegra-se ${KERNEL_MODULE_PACKAGE_PREFIX}kernel-module-tegra-se-nvrng"
+
 # Thor (T264) needs the full nvidia-kernel-oot-base set in the boot initramfs,
 # not just pcie-tegra264. The PCIe controller driver alone can't probe — its
 # DT node references clocks/resets/iommu providers that live in OOT modules
