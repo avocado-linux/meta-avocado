@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Thu, 9 Jul 2026 11:18:33 -0600
+Subject: [PATCH 1/7] layer: add wrynose to LAYERSERIES_COMPAT_atmel
+
+meta-atmel's own layer.conf still only declares nanbield compat, so
+BitBake's layer-registration check (evaluated before local.conf or any
+recipe is parsed) rejects the layer outright under a wrynose core -
+no downstream override can reach it in time, since it runs as each
+layer.conf is read, before local.conf's own parse pass even starts.
+
+Add wrynose alongside the existing nanbield entry so the layer parses
+under both series. No recipe content changes.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ conf/layer.conf | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/conf/layer.conf b/conf/layer.conf
+index 1f918f1..7ca48d1 100644
+--- a/conf/layer.conf
++++ b/conf/layer.conf
+@@ -16,7 +16,7 @@ SIGGEN_EXCLUDE_SAFE_RECIPE_DEPS += " \
+   noto-fonts->fontconfig \
+ "
+ 
+-LAYERSERIES_COMPAT_atmel = "nanbield"
++LAYERSERIES_COMPAT_atmel = "nanbield wrynose"
+ VIRTUAL-RUNTIME_alsa-state = ""
+ 
+ # Temp fix for:

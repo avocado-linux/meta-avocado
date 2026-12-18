@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Thu, 9 Jul 2026 11:21:19 -0600
+Subject: [PATCH 2/7] layer: drop meta-arm from LAYERDEPENDS_atmel
+
+Every recipes-* directory this layer ships except recipes-security is
+already masked out for the raspberrypi build (BBMASK in
+kas/extra/atecc.yml covers atmel/bsp/connectivity/core/devtools/egt/
+graphics/httpd/kernel/multimedia/security-optee/support/utils). The
+only content actually parsed is cryptoauthlib under recipes-security,
+which does not need meta-arm - that dependency exists for the masked
+ARM reference-platform BSP recipes (at91bootstrap, u-boot-at91, etc.).
+Dropping it lets the layer register without pulling in an entire
+unused vendor layer.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ conf/layer.conf | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/conf/layer.conf b/conf/layer.conf
+index 7ca48d1..ca3d6a8 100644
+--- a/conf/layer.conf
++++ b/conf/layer.conf
+@@ -7,7 +7,7 @@ BBFILES += "${LAYERDIR}/recipes*/*/*.bb ${LAYERDIR}/recipes*/*/*.bbappend"
+ BBFILE_COLLECTIONS += "atmel"
+ BBFILE_PATTERN_atmel := "^${LAYERDIR}/"
+ BBFILE_PRIORITY_atmel = "10"
+-LAYERDEPENDS_atmel = "openembedded-layer meta-arm"
++LAYERDEPENDS_atmel = "openembedded-layer"
+ 
+ LICENSE_PATH += "${LAYERDIR}/licenses"
+ 

@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Check that every kas patch series applies to its layer's pinned commit.
+
+kas applies the series in kas/patches/ at checkout, so a series that no
+longer applies only fails a build that includes that layer. The PR parse job
+loads only the SDK container's layers; this fetches each patched layer's pin
+(no bitbake, no other layers) and applies its patches the way kas does.
+
+Usage: scripts/check-kas-patches [kas dir]   (default: kas/ in this repo)
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "meta-avocado", "lib"))
+
+from avocado_distro import kas_patches as kp  # noqa: E402
+
+
+def git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+
+def main():
+    kas_root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "kas")
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="kas-patches-") as tmp:
+        for kas_file, key, url, commit, rels in kp.kas_patched_repos(kas_root):
+            where = os.path.relpath(kas_file, ROOT)
+            if not url or not commit:
+                print("FAIL %s (%s): a patched repo needs url and commit" % (key, where))
+                failed += 1
+                continue
+            checkout = os.path.join(tmp, key)
+            os.makedirs(checkout)
+            try:
+                git(checkout, "init", "-q")
+                git(checkout, "fetch", "-q", "--depth", "1", url, commit)
+                git(checkout, "checkout", "-q", "FETCH_HEAD")
+            except subprocess.CalledProcessError as e:
+                print("FAIL %s (%s): cannot fetch %s %s\n  %s" % (key, where, url, commit, e.stderr.strip()))
+                failed += 1
+                continue
+            bad = kp.apply_check(checkout, ROOT, rels)
+            if bad:
+                print("FAIL %s (%s): %s does not apply to %s\n  %s"
+                      % (key, where, os.path.relpath(bad[0], ROOT), commit[:12], bad[1].replace("\n", "\n  ")))
+                failed += 1
+            else:
+                print("ok   %s (%s) at %s: %s" % (key, where, commit[:12], ", ".join(rels)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

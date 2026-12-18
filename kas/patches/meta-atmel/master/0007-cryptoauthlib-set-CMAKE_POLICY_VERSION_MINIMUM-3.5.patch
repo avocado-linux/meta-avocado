@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Tue, 25 Aug 2026 16:06:36 -0400
+Subject: [PATCH 7/7] cryptoauthlib: set CMAKE_POLICY_VERSION_MINIMUM=3.5
+
+The pinned SRCREV declares cmake_minimum_required below 3.5, which CMake 4.x
+(wrynose ships 4.3.1) refuses outright. The floor lets it configure without
+bumping past the carried Microchip pkcs11 patch.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ recipes-security/cryptoauthlib/cryptoauthlib_git.bb | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/recipes-security/cryptoauthlib/cryptoauthlib_git.bb b/recipes-security/cryptoauthlib/cryptoauthlib_git.bb
+index 69753e6..162040f 100644
+--- a/recipes-security/cryptoauthlib/cryptoauthlib_git.bb
++++ b/recipes-security/cryptoauthlib/cryptoauthlib_git.bb
+@@ -19,6 +19,7 @@ RRECOMMENDS:${PN} = "p11-kit"
+ inherit cmake
+ 
+ EXTRA_OECMAKE = " \
++    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+     -DATCA_HAL_I2C=ON \
+     -DATCA_PKCS11=ON \
+     -DATCA_OPENSSL=ON \

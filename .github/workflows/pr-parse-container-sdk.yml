@@ -133,6 +133,12 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
+      # The parse jobs above load only the SDK container's layers, so a kas
+      # patch series on any other layer (Renesas, SolidRun, meta-aws) would
+      # otherwise first fail at a labeled build's kas checkout.
+      - name: Every kas patch series applies to its pinned commit
+        shell: bash
+        run: scripts/check-kas-patches
       - name: Tegra A/B swupdate target selection
         shell: bash
         run: bash meta-avocado-nvidia/recipes-core/swupdate/tests/test-rootfs-ab-target.sh

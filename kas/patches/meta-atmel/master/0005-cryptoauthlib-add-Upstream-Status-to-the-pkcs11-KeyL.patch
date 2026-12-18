@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Tue, 25 Aug 2026 15:55:23 -0400
+Subject: [PATCH 5/7] cryptoauthlib: add Upstream-Status to the pkcs11 KeyLen
+ patch
+
+wrynose's patch-status QA check fails do_patch without it.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ .../cryptoauthlib/files/0001-pkcs11-add-KeyLen-condition.patch  | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/recipes-security/cryptoauthlib/files/0001-pkcs11-add-KeyLen-condition.patch b/recipes-security/cryptoauthlib/files/0001-pkcs11-add-KeyLen-condition.patch
+index feff9bb..e5ee355 100644
+--- a/recipes-security/cryptoauthlib/files/0001-pkcs11-add-KeyLen-condition.patch
++++ b/recipes-security/cryptoauthlib/files/0001-pkcs11-add-KeyLen-condition.patch
+@@ -7,6 +7,8 @@ Add the KeyLen condition check
+ 
+ Signed-off-by: Hari Prasath <Hari.PrasathGE@microchip.com>
+ Signed-off-by: Tudor Ambarus <tudor.ambarus@microchip.com>
++Upstream-Status: Pending
++
+ ---
+  lib/pkcs11/pkcs11_token.c | 2 +-
+  1 file changed, 1 insertion(+), 1 deletion(-)

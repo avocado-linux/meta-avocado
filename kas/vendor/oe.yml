@@ -15,19 +15,29 @@ repos:
   bitbake:
     url: https://github.com/avocado-linux/vendor-bitbake
     path: bitbake
-    # <base>-avocado patch branch (vendor/update.sh rebases it onto upstream
-    # 2.18): carries the cgroup-aware scheduler regulation, see
-    # BB_MAX_MEMORY_USAGE in kas/ci/mirrors.yml.
-    branch: "2.18-avocado"
-    commit: fddbc84cc79ee3f1a9b5e14f8c49b99ffbb328ea
+    # Pinned to plain upstream; Avocado's changes are applied by kas from
+    # kas/patches/bitbake/2.18 (the cgroup-aware scheduler regulation, see
+    # BB_MAX_MEMORY_USAGE in kas/ci/mirrors.yml).
+    branch: "2.18"
+    commit: 6e260eb6ab1631607ea414d9ff8ede1155faa5d9
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/bitbake/2.18
     layers:
       .: disabled
 
   openembedded-core:
     url: https://github.com/avocado-linux/vendor-openembedded-core
     path: openembedded-core
-    branch: wrynose-avocado
-    commit: b8f9cea64d2b561cfbf66e52eab46bd52fad4349
+    # Pinned to plain upstream; Avocado's changes are applied by kas from
+    # kas/patches/openembedded-core/wrynose.
+    branch: wrynose
+    commit: 884a91e689d545238cfabd7926c93663950ca286
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/openembedded-core/wrynose
     layers:
       meta:
 
