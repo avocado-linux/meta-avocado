@@ -1,0 +1,196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Wed, 29 Jul 2026 11:32:20 -0600
+Subject: [PATCH 11/15] asyncrpc/client: bill handshake failures to the request
+ budget
+
+Splitting the retry budgets made connect failures cost one retry and
+request failures three, but the phase was tracked with a flag set around
+the whole of connect() - which does two things on very different
+timescales: _connect_sock(), then setup_connection(). A server that
+accepts the TCP connection and then drops it during the header exchange
+therefore spent the connect budget, so it got two attempts where the
+single shared budget previously gave four. hashserv's auth() round trip
+sits behind the same flag and lost retries the same way. The smaller
+connect budget is justified by a blackholed peer costing a full timeout
+per attempt; a recv over an established socket costs a round trip, so
+that justification does not reach it.
+
+Discriminate on self.socket instead of a separate flag. It is set the
+instant _connect_sock() hands a socket back and cleared by close(), so it
+already answers "did we get a socket at all" exactly - and being derived
+rather than maintained, it cannot fall out of step with connect()'s
+phases the way the flag did.
+
+Add bb.tests.asyncrpc covering which budget each failure phase draws
+from. Pinning the discriminator either way turns a test red: forcing the
+connect budget breaks the handshake and request cases, forcing the
+request budget breaks the connect case.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ bin/bitbake-selftest      |   3 +-
+ lib/bb/asyncrpc/client.py |  11 +++-
+ lib/bb/tests/asyncrpc.py  | 107 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 118 insertions(+), 3 deletions(-)
+ create mode 100644 lib/bb/tests/asyncrpc.py
+
+diff --git a/bin/bitbake-selftest b/bin/bitbake-selftest
+index f25f23b1..e9493d44 100755
+--- a/bin/bitbake-selftest
++++ b/bin/bitbake-selftest
+@@ -19,7 +19,8 @@ try:
+ except RuntimeError as exc:
+     sys.exit(str(exc))
+ 
+-tests = ["bb.tests.codeparser",
++tests = ["bb.tests.asyncrpc",
++         "bb.tests.codeparser",
+          "bb.tests.color",
+          "bb.tests.cooker",
+          "bb.tests.cow",
+diff --git a/lib/bb/asyncrpc/client.py b/lib/bb/asyncrpc/client.py
+index a642b2f0..293d3960 100644
+--- a/lib/bb/asyncrpc/client.py
++++ b/lib/bb/asyncrpc/client.py
+@@ -222,10 +222,8 @@ class AsyncClient(object):
+         connect_count = 0
+         count = 0
+         while True:
+-            connecting = True
+             try:
+                 await self.connect()
+-                connecting = False
+                 return await proc()
+             except (
+                 OSError,
+@@ -235,6 +233,15 @@ class AsyncClient(object):
+                 UnicodeDecodeError,
+             ) as e:
+                 self.logger.warning("Error talking to server: %s" % e)
++                # self.socket is set the instant _connect_sock() hands one back,
++                # and cleared by close() below, so it is exactly the "did we get
++                # a socket at all" discriminator - no separate flag to keep in
++                # step with connect()'s two phases. Anything that fails with a
++                # socket already in hand cost a round trip rather than a connect
++                # timeout: the header exchange in setup_connection(), hashserv's
++                # auth() on top of it, or the request itself. Those bill the
++                # request budget.
++                connecting = self.socket is None
+                 if connecting:
+                     spent, limit = connect_count, MAX_CONNECT_RETRIES
+                 else:
+diff --git a/lib/bb/tests/asyncrpc.py b/lib/bb/tests/asyncrpc.py
+new file mode 100644
+index 00000000..788c2eda
+--- /dev/null
++++ b/lib/bb/tests/asyncrpc.py
+@@ -0,0 +1,107 @@
++#
++# BitBake Tests for the asyncrpc client
++#
++# Copyright BitBake Contributors
++#
++# SPDX-License-Identifier: GPL-2.0-only
++#
++
++import asyncio
++import logging
++import unittest
++
++from bb.asyncrpc.client import (
++    MAX_CONNECT_RETRIES,
++    MAX_REQUEST_RETRIES,
++    AsyncClient,
++)
++from bb.asyncrpc.exceptions import ConnectionClosedError
++
++logger = logging.getLogger("bitbake.tests.asyncrpc")
++
++
++class FakeSocket(object):
++    async def close(self):
++        pass
++
++
++class CountingClient(AsyncClient):
++    """An AsyncClient whose connect, handshake and request phases fail on demand.
++
++    Each phase counts its own attempts, so a test can assert which retry budget
++    _send_wrapper charged a failure to rather than only that it gave up.
++    """
++
++    def __init__(self, sock_fails=False, handshake_fails=False, proc_fails=False):
++        super().__init__("test", "1.0", logger, timeout=1)
++        self.sock_fails = sock_fails
++        self.handshake_fails = handshake_fails
++        self.proc_fails = proc_fails
++        self.sock_attempts = 0
++        self.handshake_attempts = 0
++        self.proc_attempts = 0
++
++        async def connect_sock():
++            self.sock_attempts += 1
++            if self.sock_fails:
++                raise ConnectionError("connection refused")
++            return FakeSocket()
++
++        self._connect_sock = connect_sock
++
++    async def setup_connection(self):
++        self.handshake_attempts += 1
++        if self.handshake_fails:
++            raise ConnectionClosedError("server closed during header exchange")
++
++    async def run(self):
++        async def proc():
++            self.proc_attempts += 1
++            if self.proc_fails:
++                raise ConnectionClosedError("server closed mid-request")
++            return "ok"
++
++        return await self._send_wrapper(proc)
++
++
++class RetryBudgets(unittest.TestCase):
++    def test_socket_failure_uses_the_connect_budget(self):
++        client = CountingClient(sock_fails=True)
++
++        with self.assertRaises(ConnectionError):
++            asyncio.run(client.run())
++
++        # Never got a socket, so every attempt costs a full connect timeout
++        # against a wedged peer - the reason this budget is the smaller one.
++        self.assertEqual(client.sock_attempts, MAX_CONNECT_RETRIES + 1)
++        self.assertEqual(client.handshake_attempts, 0)
++
++    def test_handshake_failure_uses_the_request_budget(self):
++        client = CountingClient(handshake_fails=True)
++
++        with self.assertRaises(ConnectionError):
++            asyncio.run(client.run())
++
++        # The socket was established every time and the header exchange failed
++        # over it. That is a round trip, not a connect, so it bills the request
++        # budget - an overloaded server that accepts then drops during headers
++        # must not burn the connect budget's single retry.
++        self.assertEqual(client.handshake_attempts, MAX_REQUEST_RETRIES + 1)
++        self.assertEqual(client.sock_attempts, MAX_REQUEST_RETRIES + 1)
++
++    def test_request_failure_uses_the_request_budget(self):
++        client = CountingClient(proc_fails=True)
++
++        with self.assertRaises(ConnectionError):
++            asyncio.run(client.run())
++
++        self.assertEqual(client.proc_attempts, MAX_REQUEST_RETRIES + 1)
++
++    def test_a_successful_call_does_not_retry(self):
++        client = CountingClient()
++
++        self.assertEqual(asyncio.run(client.run()), "ok")
++
++        self.assertEqual(client.sock_attempts, 1)
++        self.assertEqual(client.handshake_attempts, 1)
++        self.assertEqual(client.proc_attempts, 1)

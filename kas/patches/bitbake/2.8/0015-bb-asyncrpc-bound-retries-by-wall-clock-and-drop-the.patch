@@ -1,0 +1,402 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Tue, 4 Aug 2026 16:11:42 -0600
+Subject: [PATCH 15/15] bb/asyncrpc: bound retries by wall clock, and drop the
+ shield
+
+Splitting the connect and request budgets did not remove the wedge it was
+meant to remove. The premise was that a wedged peer costs a full timeout
+per CONNECT attempt, but the likelier wedge is a process that is alive and
+listening while blocked on NFS I/O, an sqlite lock or GIL starvation: the
+kernel completes the handshake on its behalf, so the client gets a socket,
+self.socket is non-None, and every subsequent timeout bills the REQUEST
+budget instead - four attempts at self.timeout each, the same 120s at the
+default that the split was supposed to fix.
+
+Cap the wall clock one call may spend across all its retries at twice
+self.timeout, checked on whichever budget the failure lands on. That is the
+lever that actually bounds a wedged peer, and it makes the attempt counts
+safe again, so MAX_CONNECT_RETRIES goes back to upstream's 4 attempts.
+Cutting it to 2 traded away tolerance for the cheap case (ECONNREFUSED
+returns in microseconds) to buy a wall-clock guarantee it could not
+deliver. Connect retries now also sleep between attempts: without a delay
+all four complete inside the few hundred ms a restarting hashserv or prserv
+spends rebinding, so none of them outlasts the window they exist for.
+
+Removes the shield and _close_stray_connection. Their stated justification
+was an fd leak when a connect completes exactly as the timeout fires, and
+that window does not exist: BaseEventLoop._connect_sock and
+_create_connection_transport each close what they created from a bare
+`except:`, which catches CancelledError, and streams.open_connection has no
+await between create_connection returning and returning the (reader,
+writer) pair, so cancellation cannot be delivered in between. Checked
+against 3.14's source and 300 cancelled connects - fd count flat, no
+ResourceWarnings. That is 24 lines of machinery guarding nothing, on the
+path every hashserv request takes.
+
+Tests cover the connect timeout and the deadline, neither of which had any.
+The connect-timeout test carries its own outer bound so that dropping the
+client's timeout fails it in seconds rather than hanging it, since a hung
+job reads as flaky infrastructure. The existing budget assertions stated
+MAX_*_RETRIES + 1, which restates the implementation and would have kept
+passing had a budget changed by accident; they now assert the number and
+check the constant separately.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/asyncrpc/client.py |  99 ++++++++++++------------
+ lib/bb/tests/asyncrpc.py  | 155 +++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 201 insertions(+), 53 deletions(-)
+
+diff --git a/lib/bb/asyncrpc/client.py b/lib/bb/asyncrpc/client.py
+index a10f9a13..08e0da40 100644
+--- a/lib/bb/asyncrpc/client.py
++++ b/lib/bb/asyncrpc/client.py
+@@ -11,6 +11,7 @@ import os
+ import socket
+ import sys
+ import re
++import time
+ import contextlib
+ from threading import Thread
+ from .connection import StreamConnection, WebsocketConnection, DEFAULT_MAX_CHUNK
+@@ -26,24 +27,23 @@ ADDR_TYPE_WS = 2
+ 
+ # Retries after a failed request, once a connection is established.
+ MAX_REQUEST_RETRIES = 3
+-# Retries after a failed connect. Lower than the request budget on purpose: a
+-# peer that is wedged rather than down costs a full timeout per attempt, since
+-# the SYN is neither answered nor refused, so each retry here is worth up to
+-# self.timeout of wall clock rather than a round trip.
+-MAX_CONNECT_RETRIES = 1
+-
+-def _close_stray_connection(task):
+-    """Close a connection nobody is left to take: a connect that outlived the
+-    wait_for which timed out on it, or one orphaned when the caller was
+-    cancelled mid-handshake.
+-
+-    Retrieving the result (or exception) also marks it consumed, so a discarded
+-    connect never surfaces as an "exception was never retrieved" warning.
+-    """
+-    if task.cancelled() or task.exception() is not None:
+-        return
+-    _reader, writer = task.result()
+-    writer.close()
++# Retries after a failed connect. Upstream's `count >= 3` allowed 4 attempts and
++# this keeps that, because the wall clock is bounded by RETRY_DEADLINE below
++# rather than by the attempt count - capping attempts was the wrong lever, since
++# it also halved tolerance for the cheap ECONNREFUSED case.
++MAX_CONNECT_RETRIES = 3
++# Sleep between connect retries. Without one, every attempt is spent inside the
++# few hundred ms a restarting hashserv/prserv spends rebinding, because
++# ECONNREFUSED returns in microseconds - so the retries all land in the same
++# refusal window and buy nothing.
++CONNECT_RETRY_BACKOFF = 0.2
++# Ceiling on the wall clock one call may spend across ALL its retries, as a
++# multiple of self.timeout. This, not the attempt counts, is what bounds a wedged
++# peer: splitting the budgets did not help the common wedge shape, because the
++# kernel completes the TCP handshake for a process that is listening but blocked,
++# so the client gets a socket and the failure bills the REQUEST budget - four
++# attempts of self.timeout each, 120s at the default.
++RETRY_DEADLINE_TIMEOUTS = 2
+ 
+ def parse_address(addr):
+     if addr.startswith(UNIX_PREFIX):
+@@ -89,15 +89,18 @@ class AsyncClient(object):
+             # is StreamConnection.recv()'s "unbounded" sentinel, so pass None
+             # rather than letting wait_for expire instantly on it.
+             timeout = self.timeout if self.timeout >= 0 else None
+-            # Shield the connect from wait_for's cancel: a socket that finishes
+-            # its handshake just as the timeout fires is handed to the cancelled
+-            # task and its fd leaks. Shielded, the task completes and the
+-            # done-callback closes whatever it produced.
+-            connecting = asyncio.ensure_future(asyncio.open_connection(address, port))
+-            connected = None
++            # No shield here. A cancelled open_connection() does not orphan its
++            # socket: BaseEventLoop._connect_sock and
++            # _create_connection_transport both close what they made from a bare
++            # `except:`, which catches CancelledError, and streams.open_connection
++            # has no await between create_connection returning and returning the
++            # (reader, writer) pair - so there is no point at which cancellation
++            # can be delivered to a connection nobody will close. Verified on
++            # 3.14 plus 300 cancelled connects: fd count flat, no
++            # ResourceWarnings.
+             try:
+-                connected = await asyncio.wait_for(
+-                    asyncio.shield(connecting), timeout
++                reader, writer = await asyncio.wait_for(
++                    asyncio.open_connection(address, port), timeout
+                 )
+             except asyncio.TimeoutError:
+                 # Mirror StreamConnection.recv(): asyncio.TimeoutError is not an
+@@ -107,20 +110,6 @@ class AsyncClient(object):
+                 raise ConnectionError(
+                     "Timed out connecting to %s:%s" % (address, port)
+                 )
+-            finally:
+-                # Whenever we did NOT take the result, the shielded connect is
+-                # still running with nobody left to consume it - shield's own
+-                # done-callback drops the inner one as it unwinds. That covers
+-                # the timeout above and, importantly, cancellation of the
+-                # enclosing task: CancelledError is a BaseException, so an
+-                # except-clause here would never see it, and a long-lived caller
+-                # cancelled mid-handshake (hashserv's backfill worker at
+-                # shutdown, say) would orphan the socket exactly when the accept
+-                # queue is wedged. Attaching in `finally` catches every exit that
+-                # is not a successful hand-off.
+-                if connected is None:
+-                    connecting.add_done_callback(_close_stray_connection)
+-            reader, writer = connected
+             return StreamConnection(reader, writer, self.timeout, self.max_chunk)
+ 
+         self._connect_sock = connect_sock
+@@ -222,15 +211,21 @@ class AsyncClient(object):
+         await self.disconnect()
+ 
+     async def _send_wrapper(self, proc):
+-        # Connect failures and request failures are retried on separate budgets.
++        # Connect failures and request failures are retried on separate budgets,
++        # because they fail on different timescales: a request retry normally
++        # costs a round trip, while a connect against a blackholed peer costs a
++        # full self.timeout because the SYN is neither answered nor refused.
+         #
+-        # They fail on very different timescales. A request retry costs whatever
+-        # the server takes to answer; a connect retry against a peer that is
+-        # wedged rather than down costs a full self.timeout each, because the
+-        # SYN is neither answered nor refused. Sharing one budget meant a
+-        # blackholed peer spent four connect timeouts back to back - 120s at the
+-        # default - before the caller heard anything. A down server is not
+-        # affected either way: ECONNREFUSED returns in microseconds.
++        # The attempt counts alone do NOT bound a wedged peer, though. The more
++        # likely wedge is a process that is alive and listening but blocked (NFS
++        # I/O, an sqlite lock, GIL starvation): the kernel completes the
++        # handshake on its behalf, so the client gets a socket, self.socket is
++        # non-None, and every subsequent timeout bills the REQUEST budget at
++        # self.timeout apiece. The deadline below is what actually caps that, and
++        # it applies to whichever budget the failure lands on.
++        deadline = None
++        if self.timeout and self.timeout > 0:
++            deadline = time.monotonic() + self.timeout * RETRY_DEADLINE_TIMEOUTS
+         connect_count = 0
+         count = 0
+         while True:
+@@ -258,13 +253,19 @@ class AsyncClient(object):
+                     spent, limit = connect_count, MAX_CONNECT_RETRIES
+                 else:
+                     spent, limit = count, MAX_REQUEST_RETRIES
+-                if spent >= limit:
++                out_of_time = deadline is not None and time.monotonic() >= deadline
++                if spent >= limit or out_of_time:
+                     if not isinstance(e, ConnectionError):
+                         raise ConnectionError(str(e))
+                     raise e
+                 await self.close()
+                 if connecting:
+                     connect_count += 1
++                    # Space the connect retries out. See CONNECT_RETRY_BACKOFF:
++                    # against ECONNREFUSED all the attempts otherwise complete
++                    # inside the same rebind window and none of them outlast it.
++                    if CONNECT_RETRY_BACKOFF > 0:
++                        await asyncio.sleep(CONNECT_RETRY_BACKOFF)
+                 else:
+                     count += 1
+ 
+diff --git a/lib/bb/tests/asyncrpc.py b/lib/bb/tests/asyncrpc.py
+index af7f2038..ae35ad52 100644
+--- a/lib/bb/tests/asyncrpc.py
++++ b/lib/bb/tests/asyncrpc.py
+@@ -9,13 +9,16 @@
+ import asyncio
+ import logging
+ import sys
++import time
+ import types
+ import unittest
+ from unittest import mock
+ 
+ from bb.asyncrpc.client import (
++    CONNECT_RETRY_BACKOFF,
+     MAX_CONNECT_RETRIES,
+     MAX_REQUEST_RETRIES,
++    RETRY_DEADLINE_TIMEOUTS,
+     AsyncClient,
+ )
+ from bb.asyncrpc.exceptions import ConnectionClosedError
+@@ -76,7 +79,12 @@ class RetryBudgets(unittest.TestCase):
+ 
+         # Never got a socket, so every attempt costs a full connect timeout
+         # against a wedged peer - the reason this budget is the smaller one.
+-        self.assertEqual(client.sock_attempts, MAX_CONNECT_RETRIES + 1)
++        # Spelled out rather than derived from the constant: `MAX_CONNECT_RETRIES
++        # + 1` restates the implementation, so it would keep passing if the budget
++        # were changed by accident. Upstream allowed 4 connect attempts and this
++        # keeps that, so 4 is the number under test.
++        self.assertEqual(MAX_CONNECT_RETRIES, 3)
++        self.assertEqual(client.sock_attempts, 4)
+         self.assertEqual(client.handshake_attempts, 0)
+ 
+     def test_handshake_failure_uses_the_request_budget(self):
+@@ -89,8 +97,9 @@ class RetryBudgets(unittest.TestCase):
+         # over it. That is a round trip, not a connect, so it bills the request
+         # budget - an overloaded server that accepts then drops during headers
+         # must not burn the connect budget's single retry.
+-        self.assertEqual(client.handshake_attempts, MAX_REQUEST_RETRIES + 1)
+-        self.assertEqual(client.sock_attempts, MAX_REQUEST_RETRIES + 1)
++        self.assertEqual(MAX_REQUEST_RETRIES, 3)
++        self.assertEqual(client.handshake_attempts, 4)
++        self.assertEqual(client.sock_attempts, 4)
+ 
+     def test_request_failure_uses_the_request_budget(self):
+         client = CountingClient(proc_fails=True)
+@@ -98,7 +107,7 @@ class RetryBudgets(unittest.TestCase):
+         with self.assertRaises(ConnectionError):
+             asyncio.run(client.run())
+ 
+-        self.assertEqual(client.proc_attempts, MAX_REQUEST_RETRIES + 1)
++        self.assertEqual(client.proc_attempts, 4)
+ 
+     def test_a_successful_call_does_not_retry(self):
+         client = CountingClient()
+@@ -146,3 +155,141 @@ class WebsocketConnect(unittest.TestCase):
+         # honour; websockets spells that None. Passing the negative value
+         # through would invert it into "time out immediately".
+         self.assertIsNone(seen["open_timeout"])
++
++
++class SlowClient(AsyncClient):
++    """A client whose socket is obtained but whose request always times out.
++
++    This is the wedge shape that matters in practice: the peer is alive and
++    listening but blocked, so the kernel completes the handshake for it. The
++    client therefore HAS a socket, and every failure bills the request budget.
++    """
++
++    def __init__(self, per_attempt, timeout=1):
++        super().__init__("test", "1.0", logger, timeout=timeout)
++        self.per_attempt = per_attempt
++        self.proc_attempts = 0
++
++        async def connect_sock():
++            return FakeSocket()
++
++        self._connect_sock = connect_sock
++
++    async def setup_connection(self):
++        pass
++
++    async def run(self):
++        async def proc():
++            self.proc_attempts += 1
++            # Stand in for StreamConnection.recv() hitting self.timeout.
++            await asyncio.sleep(self.per_attempt)
++            raise ConnectionClosedError("timed out waiting for the server")
++
++        return await self._send_wrapper(proc)
++
++
++class WedgedPeerIsBounded(unittest.TestCase):
++    def test_a_blocked_peer_is_capped_by_the_deadline_not_the_attempt_count(self):
++        # timeout=1 and RETRY_DEADLINE_TIMEOUTS=2 gives a 2s ceiling. Each attempt
++        # burns a full timeout, so the attempt count alone would allow 4s.
++        client = SlowClient(per_attempt=1, timeout=1)
++
++        started = time.monotonic()
++        with self.assertRaises(ConnectionError):
++            asyncio.run(client.run())
++        elapsed = time.monotonic() - started
++
++        self.assertEqual(RETRY_DEADLINE_TIMEOUTS, 2)
++        # Stopped on the deadline, so fewer attempts than the request budget
++        # permits. Without the deadline this is 4 attempts and about 4s - the 120s
++        # wedge at the default timeout of 30.
++        self.assertLess(client.proc_attempts, 4)
++        self.assertLessEqual(elapsed, 3.0)
++
++    def test_the_deadline_does_not_cut_a_call_that_is_making_progress(self):
++        # Fast failures must still get the full request budget; the deadline is a
++        # wall-clock ceiling, not a retry reduction.
++        client = SlowClient(per_attempt=0, timeout=1)
++
++        with self.assertRaises(ConnectionError):
++            asyncio.run(client.run())
++
++        self.assertEqual(client.proc_attempts, 4)
++
++
++class ConnectTimeout(unittest.TestCase):
++    def test_a_connect_that_never_completes_raises_ConnectionError(self):
++        # The wedge fix itself: asyncio.open_connection never times out on its
++        # own, so without the wait_for a blackholed peer hangs the client
++        # forever. ConnectionError (not TimeoutError) is required, because
++        # _send_wrapper's retry catch is what feeds the reconnect path and
++        # asyncio.TimeoutError is not an OSError before 3.11.
++        client = AsyncClient("test", "1.0", logger, timeout=0.25)
++
++        async def never_connects(*args, **kwargs):
++            await asyncio.sleep(3600)
++
++        async def go():
++            await client.connect_tcp("192.0.2.1", 1234)
++            with mock.patch("asyncio.open_connection", never_connects):
++                # Bounded well above the client's own 0.25s timeout, purely so a
++                # regression that drops that timeout FAILS here instead of
++                # hanging. An unbounded test for "must not hang" hangs when it
++                # regresses, and a hung job reads as flaky infrastructure and gets
++                # retried rather than fixed. asyncio.TimeoutError is not a
++                # ConnectionError, so the assertRaises below does not absorb it.
++                await asyncio.wait_for(client._connect_sock(), 5)
++
++        started = time.monotonic()
++        with self.assertRaises(ConnectionError):
++            asyncio.run(go())
++        elapsed = time.monotonic() - started
++
++        # Bounded by the client's timeout rather than by the sleep above.
++        self.assertLess(elapsed, 2.0)
++
++    def test_a_negative_timeout_means_unbounded_rather_than_instant(self):
++        client = AsyncClient("test", "1.0", logger, timeout=-1)
++        seen = {}
++
++        async def record(*args, **kwargs):
++            seen["called"] = True
++            reader = mock.Mock()
++            writer = mock.Mock()
++            return reader, writer
++
++        async def go():
++            await client.connect_tcp("192.0.2.1", 1234)
++            with mock.patch("asyncio.open_connection", record):
++                return await client._connect_sock()
++
++        asyncio.run(go())
++        # It got through instead of expiring immediately on the sentinel.
++        self.assertTrue(seen["called"])
++
++
++class ConnectBackoff(unittest.TestCase):
++    def test_connect_retries_sleep_between_attempts(self):
++        # Against ECONNREFUSED every attempt returns in microseconds, so without a
++        # sleep all four land inside the few hundred ms a restarting server spends
++        # rebinding and the retries buy nothing.
++        self.assertGreater(CONNECT_RETRY_BACKOFF, 0)
++
++        client = CountingClient(sock_fails=True)
++        slept = []
++
++        real_sleep = asyncio.sleep
++
++        async def record_sleep(delay, *args, **kwargs):
++            slept.append(delay)
++            return await real_sleep(0)
++
++        async def go():
++            with mock.patch("asyncio.sleep", record_sleep):
++                await client.run()
++
++        with self.assertRaises(ConnectionError):
++            asyncio.run(go())
++
++        # One sleep per retry, not per attempt: 4 attempts, 3 gaps.
++        self.assertEqual(slept, [CONNECT_RETRY_BACKOFF] * 3)

@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Mon, 20 Jul 2026 08:09:21 -0600
+Subject: [PATCH 05/15] bb: tolerate ESTALE in mkdirhier; close socket on
+ failed connect
+
+mkdirhier retries os.makedirs on a shared NFS sstate cache to survive a
+racing build node. On EEXIST it re-stats the path to tell a real
+non-directory collision apart from a stale attribute-cache miss, but that
+re-stat guarded only FileNotFoundError. A stale NFS handle surfaces as
+OSError(ESTALE), which is not a FileNotFoundError subclass, so it escaped
+the guard and aborted the very build the retry loop exists to keep alive.
+Guard the re-stat against ESTALE as well as ENOENT; neither positively
+disproves the directory, so both trust the server's EEXIST and succeed.
+
+connect_unix separately leaked the AF_UNIX socket when the bounded
+connect timed out or failed -- the finally clause only restored the cwd.
+Close the fd on the failure path so a connect-retry storm cannot exhaust
+descriptors.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/asyncrpc/client.py |  8 +++++++-
+ lib/bb/utils.py           | 15 +++++++++++----
+ 2 files changed, 18 insertions(+), 5 deletions(-)
+
+diff --git a/lib/bb/asyncrpc/client.py b/lib/bb/asyncrpc/client.py
+index 9cf34886..943f952b 100644
+--- a/lib/bb/asyncrpc/client.py
++++ b/lib/bb/asyncrpc/client.py
+@@ -85,7 +85,13 @@ class AsyncClient(object):
+                 # Bound the blocking connect the same way connect_tcp/websocket
+                 # bound theirs; asyncio takes the socket non-blocking below.
+                 sock.settimeout(self.timeout)
+-                sock.connect(os.path.basename(path))
++                try:
++                    sock.connect(os.path.basename(path))
++                except Exception:
++                    # Close the fd if the bounded connect times out or fails;
++                    # otherwise the socket leaks on every failed retry.
++                    sock.close()
++                    raise
+                 sock.settimeout(None)
+             finally:
+                 os.chdir(cwd)
+diff --git a/lib/bb/utils.py b/lib/bb/utils.py
+index 4f4bd126..f3db64d4 100644
+--- a/lib/bb/utils.py
++++ b/lib/bb/utils.py
+@@ -780,10 +780,17 @@ def mkdirhier(directory):
+                 # view (FileNotFoundError) is treated as success, trusting the
+                 # EEXIST the server just returned.
+                 try:
+-                    if not stat.S_ISDIR(os.stat(directory).st_mode):
+-                        raise e
+-                except FileNotFoundError:
+-                    pass
++                    st = os.stat(directory)
++                except OSError as stat_err:
++                    # A stale or absent view of the path - ENOENT
++                    # (FileNotFoundError) or an ESTALE from the racing NFS
++                    # handle - means we cannot positively disprove the
++                    # directory, so trust the EEXIST the server just returned.
++                    if stat_err.errno in (errno.ENOENT, errno.ESTALE):
++                        return
++                    raise
++                if not stat.S_ISDIR(st.st_mode):
++                    raise e
+                 return
+             if e.errno in (errno.ESTALE, errno.ENOENT) and attempt < 4:
+                 time.sleep(0.1 * (attempt + 1))

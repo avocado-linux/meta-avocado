@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Fri, 17 Jul 2026 15:52:30 -0600
+Subject: [PATCH 02/15] bb/utils: mkdirhier: tolerate EEXIST from concurrent
+ NFS dir creation
+
+mkdirhier re-raised EEXIST whenever os.path.isdir() returned False for the
+target. Under concurrent multi-node sstate builds sharing one NFS cache, two
+nodes with the same hash-equivalence unihash race to create the same shard
+directory; the loser gets EEXIST from the NFS server, but its local
+negative-dentry/attribute cache still reports the path absent (the failed
+NFSv4 mkdir compound stops at the CREATE error before the trailing parent
+GETATTR, so the parent change attribute is never refreshed and the negative
+dentry stays valid for up to acdirmax). os.path.isdir() then returned False
+for a directory the server had just confirmed, aborting the build.
+
+A retry loop on isdir() does not help because it keeps re-reading the same
+cached negative dentry, and no userspace call reliably revalidates it within
+the attribute-cache window. On EEXIST, stat the path once and re-raise only
+when it positively resolves to a non-directory; a stat that raises
+FileNotFoundError is the stale-negative signature and is treated as success,
+trusting the server's EEXIST. This keeps the original non-directory-squat
+protection (authoritative on local filesystems) without re-raising on an NFS
+cache lag.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/utils.py | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/lib/bb/utils.py b/lib/bb/utils.py
+index 1b4fb93a..eae7ff5e 100644
+--- a/lib/bb/utils.py
++++ b/lib/bb/utils.py
+@@ -763,8 +763,20 @@ def mkdirhier(directory):
+     try:
+         os.makedirs(directory)
+     except OSError as e:
+-        if e.errno != errno.EEXIST or not os.path.isdir(directory):
++        if e.errno != errno.EEXIST:
+             raise e
++        # EEXIST: something already occupies the path. On a shared NFS sstate
++        # cache the local negative-dentry/attribute cache can lag the server
++        # after another build node creates this shard directory, so a plain
++        # os.path.isdir() spuriously reports it absent right after the server
++        # returns EEXIST. Re-raise only when a fresh stat positively shows a
++        # non-directory; a stale "does not exist" view (FileNotFoundError) is
++        # treated as success, trusting the EEXIST the server just returned.
++        try:
++            if not stat.S_ISDIR(os.stat(directory).st_mode):
++                raise e
++        except FileNotFoundError:
++            pass
+ 
+ def movefile(src, dest, newmtime = None, sstat = None):
+     """Moves a file from src to dest, preserving all permissions and
