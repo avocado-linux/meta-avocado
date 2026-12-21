@@ -6,6 +6,17 @@ require recipes-kernel/linux/avocado-linux-tegra.inc
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/linux-yocto-6.18:${THISDIR}/files:"
 
+# The tegrameta queue at the 39.2.2 pin is rebased onto 6.18.59 and its patch
+# 0053 (iommu tegra241-cmdqv) does not apply to the 6.18.52 kernel this oe-core
+# pin builds, so do_patch fails. Keep the queue the previous BSP shipped; the
+# layer sets this with ?=, so a plain assignment here wins.
+#
+# devtool-debt: holds the 39.2.1 tegrameta revision on the 39.2.2 BSP.
+# Ceiling: valid only while the oe-core pin builds a 6.18.52 kernel; the 6.18.59
+# queue and anything newer than 39.2.1 in it is not in the image.
+# Upgrade trigger: the oe-core pin moves to a 6.18.59 kernel.
+SRCREV_tegrameta = "69835d24c700282ea5094e61ab1ddf48aa8950ad"
+
 # Drivers the L4T kernel ships that 6.18 lacks, as modules. 6.18-only, so it
 # lives here rather than in avocado-linux-tegra.inc.
 SRC_URI += " file://avocado-modules.cfg"
