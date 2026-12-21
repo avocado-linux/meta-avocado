@@ -34,7 +34,6 @@ RDEPENDS:${PN} = " \
   ${CUDA_MATH_PACKAGES} \
   ${PYTHON_AI_PACKAGES} \
   ${FRAMEWORK_PACKAGES} \
-  ${DEEPSTREAM_PACKAGES} \
   ${VPI_HPC_PACKAGES} \
   ${DIAGNOSTIC_PACKAGES} \
   ${TEGRA_TEST_PACKAGES} \
@@ -191,21 +190,16 @@ FRAMEWORK_PACKAGES = " \
   gxf-core \
 "
 
-# DeepStream 9.1 (L4T R39.2) inference pipeline + its Python bindings.
+# DeepStream 9.1 (deepstream-9.1, deepstream-9.1-pyds, deepstream-tests) is not
+# installed: the meta-tegra-community pin ships it built against TensorRT 10 and
+# the 39.2.2 BSP provides TensorRT 11, so deepstream-9.1 fails do_package_qa
+# (file-rdeps: libnvinfer.so.10, libnvinfer_plugin.so.10, libnvonnxparser.so.10
+# have no provider).
 #
-# Unblocked by the meta-tegra-community f9600de4 update: the 7.1 recipe this
-# group used to exclude DEPENDed on libnvvpi3, which the wrynose fork does not
-# carry. 9.1 DEPENDS on libnvvpi4 (shipped below in VPI_HPC_PACKAGES), and the
-# 7.1 recipe is gone from the layer entirely. Everything else it needs --
-# tensorrt, tensorrt-plugins, libcufft, libcublas, libnpp -- is already
-# here. yaml-cpp-080 and opentelemetry-cpp-1230 arrive as its RDEPENDS.
-#
-# This is a large source build. It lands in PKG_EXTRA_INSTALL, so it enters the
-# feed for every Jetson machine, not just the one being built.
-DEEPSTREAM_PACKAGES = " \
-  deepstream-9.1 \
-  deepstream-9.1-pyds \
-"
+# devtool-debt: leaves DeepStream out of the extra group on the 39.2.2 BSP.
+# Ceiling: valid while the community pin's deepstream-9.1 links TensorRT 10.
+# Upgrade trigger: the community pin moves to a deepstream built against
+# TensorRT 11 (its newer Holoscan also needs a layer Avocado does not carry).
 
 # VPI (Vision Programming Interface) + multi-GPU/HPC building blocks.
 # nvcomp: GPU lossless compression/decompression, COMPATIBLE_MACHINE "(cuda)".
@@ -233,14 +227,12 @@ DIAGNOSTIC_PACKAGES = " \
   schbench \
 "
 
-# Tegra self-tests. deepstream-tests was migrated to DeepStream 9.1 upstream,
-# so the 7.1 dependency that kept it out of this list no longer exists.
+# Tegra self-tests. deepstream-tests is left out with DeepStream, see above.
 TEGRA_TEST_PACKAGES = " \
   tensorrt-tests \
   vpi-tests \
   tegra-mmapi-tests \
   gstreamer-tests \
-  deepstream-tests \
 "
 
 # nvidia-drm with modeset=1 fbdev=1, autoloaded (modprobe.d + modules-load.d).
