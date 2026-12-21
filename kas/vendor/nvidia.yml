@@ -14,7 +14,7 @@ repos:
     url: https://github.com/avocado-linux/vendor-meta-tegra
     path: meta-tegra
     branch: wrynose
-    commit: feab7664000f313f655d20d2f39c04432214dc25
+    commit: 45a98e85d729c849cf5bf4d65faff9f9e5b4b31e
     layers:
       .:
 
