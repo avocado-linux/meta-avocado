@@ -1074,7 +1074,7 @@ get_final_status_t234() {
   fi
   unmount_and_release "$mnt" "$dev" no-prompt || return 1
   echo "Final status: $final_status"
-  return 0
+  [ "$final_status" = "SUCCESS" ]
 }
 
 # ===========================================================================
@@ -1430,7 +1430,7 @@ if [ "$CHIPID" = "0x23" ]; then
   else
     step_banner "Waiting for final status from device"
     if ! get_final_status_t234 "$dtstamp" 2>&1 | tee -a "$logfile"; then
-      echo "ERR: failed to retrieve device status at $(date -Is)" | tee -a "$logfile"
+      echo "ERR: could not confirm successful flash at $(date -Is)" | tee -a "$logfile"
       echo "Host-side log:              $logfile"
       echo "Device-side logs stored in: device-logs-$dtstamp"
       exit 1
@@ -1536,10 +1536,13 @@ EOF
   # Fail closed: without the pin the external image went to whichever NVMe
   # happened to be nvme0n1. A failed flash is reported as such: the pin may
   # still be waiting for an adbd that never came up.
-  if [ -n "$nvme_pin_pid" ] && [ "$uniflash_rc" -ne 0 ]; then
-    stop_nvme_pin
-    tee -a "$logfile" <nvme-pin.log
-    echo "ERR: unified flash failed (exit $uniflash_rc)" | tee -a "$logfile"
+  if [ "$uniflash_rc" -ne 0 ]; then
+    if [ -n "$nvme_pin_pid" ]; then
+      stop_nvme_pin
+      tee -a "$logfile" <nvme-pin.log
+    fi
+    echo "ERR: unified flash failed (exit $uniflash_rc) at $(date -Is)" | tee -a "$logfile"
+    echo "Host-side log:              $logfile"
     exit "$uniflash_rc"
   fi
   if [ -n "$nvme_pin_pid" ]; then
