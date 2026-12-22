@@ -15,3 +15,13 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 SRC_URI:append = " file://0002-Forward-Python_INCLUDE_DIR-to-the-nested-project.patch"
 EXTRA_OECMAKE:append = " -DPython_INCLUDE_DIR=${STAGING_INCDIR}/${PYTHON_DIR}"
+
+# The server enables the TensorRT backend by default, which depends on
+# triton-tensorrt-backend; that does not compile against the TensorRT 11 of the
+# 39.2.2 BSP (getDeviceMemorySize and getProfileTensorValues were removed).
+#
+# devtool-debt: Triton ships without its TensorRT backend.
+# Ceiling: valid while the community pin's backend does not build against
+# TensorRT 11.
+# Upgrade trigger: the community pin moves to a backend that does.
+PACKAGECONFIG:remove = "tensorrt"
