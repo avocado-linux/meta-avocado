@@ -1,7 +1,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 SRC_URI:append = " file://zram-generator.conf"
 SRC_URI:append = " file://wait-online-any.conf"
-SRC_URI:append = " file://systemd-pstore-ramoops.conf"
+SRC_URI:append = " file://systemd-pstore-avocado.conf"
 # A discrete TPM on firmware without measured boot (systemd-boot sets
 # LoaderTpm2ActivePcrBanks=0 there, e.g. Qualcomm QCS6490 UEFI): without this,
 # every TPM2 unseal fails "Firmware reports neither SHA1 nor SHA256 PCR banks",
@@ -30,11 +30,11 @@ do_install:append () {
         bbfatal "wait-online-any.conf points ExecStart at ${systemd_unitdir}/systemd-networkd-wait-online, which this build does not install"
     fi
 
-    # Order systemd-pstore after a ramoops module (systemd-pstore-ramoops.conf).
+    # systemd-pstore: load ramoops first, real root only (systemd-pstore-avocado.conf).
     if ${@bb.utils.contains('PACKAGECONFIG', 'pstore', 'true', 'false', d)}; then
         install -d ${D}${systemd_system_unitdir}/systemd-pstore.service.d
-        install -m 0644 ${UNPACKDIR}/systemd-pstore-ramoops.conf \
-            ${D}${systemd_system_unitdir}/systemd-pstore.service.d/10-ramoops.conf
+        install -m 0644 ${UNPACKDIR}/systemd-pstore-avocado.conf \
+            ${D}${systemd_system_unitdir}/systemd-pstore.service.d/10-avocado.conf
     fi
 
     # Boot does not wait for the network by default. Packages are enabled at

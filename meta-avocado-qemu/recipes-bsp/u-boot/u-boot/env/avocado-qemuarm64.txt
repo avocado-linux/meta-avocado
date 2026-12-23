@@ -57,8 +57,9 @@ load_initramfs=load ${devtype} ${devnum}:${bootpart} ${ramdisk_addr} ${initramfs
 # pstore: add a ramoops region to the DTB QEMU generated, which has none.
 # 1 MiB at 0x40200000 sits between that DTB (base of RAM, a few KiB, grown by
 # the resize below) and the kernel Image at image_addr. U-Boot loads nothing
-# there, and the reserved-memory node keeps Linux from using it as RAM. QEMU does not clear RAM on a guest reset, so the
-# record of a panic survives the reboot that CONFIG_PANIC_TIMEOUT starts.
+# there, and the reserved-memory node keeps Linux from using it as RAM. QEMU
+# does not clear RAM on a guest reset, so the record of a panic survives the
+# reboot that CONFIG_PANIC_TIMEOUT starts.
 # The DTB can already hold /reserved-memory (OP-TEE adds one); the node is
 # created only when it is missing. Every step is allowed to fail: without the
 # region the kernel only has no pstore backend, and the final echo keeps the
