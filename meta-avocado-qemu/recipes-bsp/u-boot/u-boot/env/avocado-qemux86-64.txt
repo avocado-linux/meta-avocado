@@ -14,12 +14,15 @@ ramdisk_addr_r=0x4800000
 
 # pstore: reserve 1 MiB of RAM for ramoops. QEMU has no device tree here, so
 # memmap= takes the range out of the e820 RAM map (KASLR also keeps the kernel
-# out of it) and the ramoops.* arguments point the backend at it. 0x10000000
-# is above the kernel and the initramfs that U-Boot loads, and below the top
-# of RAM where U-Boot moves itself, for guests with 512 MiB of RAM or more.
-# QEMU does not clear RAM on a guest reset, so the record of a panic survives
-# the reboot that CONFIG_PANIC_TIMEOUT starts.
-pstore_args=memmap=1M$0x10000000 ramoops.mem_address=0x10000000 ramoops.mem_size=0x100000 ramoops.record_size=0x20000 ramoops.console_size=0
+# out of it) and the ramoops.* arguments point the backend at it.
+# 0x0d000000 (208 MiB) must work with the smallest guest a runner starts:
+# scripts/run-qemu gives qemux86-64 256 MiB (the vm runner 1024 MiB). With
+# 256 MiB, U-Boot moves itself and its heap to 0x0dd20000 and up, so the range
+# ends 13 MiB below U-Boot. The kernel loads at kernel_addr_r and the
+# initramfs at ramdisk_addr_r (72 MiB), which leaves 136 MiB for the
+# initramfs below the range. QEMU does not clear RAM on a guest reset, so the
+# record of a panic survives the reboot that CONFIG_PANIC_TIMEOUT starts.
+pstore_args=memmap=1M$0x0d000000 ramoops.mem_address=0x0d000000 ramoops.mem_size=0x100000 ramoops.record_size=0x20000 ramoops.console_size=0
 
 # Calculate partition based on avocado_boot_slot
 avocado_boot_init=\
