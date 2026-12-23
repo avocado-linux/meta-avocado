@@ -19,9 +19,9 @@ S = "${WORKDIR}"
 inherit allarch systemd
 
 # The number of boot directories to keep in /var/log/journal, the current boot
-# included. 0 disables this limit. At about 6 MiB per boot, 20 boots stay below
-# MAX_USE_MIB, so on a busy device the size limit removes boots first.
-AVOCADO_JOURNAL_KEEP_BOOTS ?= "20"
+# included. 0 disables this limit. At about 6 MiB per boot, 10 boots use about
+# 60 MiB. On a device that logs more, MAX_USE_MIB removes boots first.
+AVOCADO_JOURNAL_KEEP_BOOTS ?= "10"
 # Remove the oldest boot directories until the boot directories in
 # /var/log/journal use this many MiB or less. The current boot is never
 # removed. 0 disables this limit.
