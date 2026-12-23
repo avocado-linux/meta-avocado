@@ -1,7 +1,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 SRC_URI:append = " file://zram-generator.conf"
 SRC_URI:append = " file://wait-online-any.conf"
-SRC_URI:append = " file://systemd-pstore-ramoops.conf"
+SRC_URI:append = " file://systemd-pstore-avocado.conf"
 
 do_install:append () {
     install -m 0644 ${WORKDIR}/zram-generator.conf ${D}${sysconfdir}/systemd/
@@ -23,11 +23,11 @@ do_install:append () {
         bbfatal "wait-online-any.conf points ExecStart at ${systemd_unitdir}/systemd-networkd-wait-online, which this build does not install"
     fi
 
-    # Order systemd-pstore after a ramoops module (systemd-pstore-ramoops.conf).
+    # systemd-pstore: load ramoops first, real root only (systemd-pstore-avocado.conf).
     if ${@bb.utils.contains('PACKAGECONFIG', 'pstore', 'true', 'false', d)}; then
         install -d ${D}${systemd_system_unitdir}/systemd-pstore.service.d
-        install -m 0644 ${WORKDIR}/systemd-pstore-ramoops.conf \
-            ${D}${systemd_system_unitdir}/systemd-pstore.service.d/10-ramoops.conf
+        install -m 0644 ${WORKDIR}/systemd-pstore-avocado.conf \
+            ${D}${systemd_system_unitdir}/systemd-pstore.service.d/10-avocado.conf
     fi
 
     # Mask upstream systemd-sysext/confext units.
