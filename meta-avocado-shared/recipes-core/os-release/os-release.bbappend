@@ -6,10 +6,10 @@ DOCUMENTATION_URL = "${DISTRO_DOCUMENTATION_URL}"
 VERSION_CODENAME = "${DISTRO_CODENAME}"
 
 # AVOCADO_TARGET: the avocado-cli target this image is for, as in
-# avocado.yaml (`target`) and the feed path target/<name>. The avocado distro
+# avocado.yaml (`target`) and the feed path target/<target>. The avocado distro
 # sets it; it stays empty in the SDK container distro, and the recipe writes
 # no field for an empty value. The os-release(5) rule for fields an OS adds is
-# a prefix with the OS name, as AVOCADO_OS_BUILD_ID already has.
+# the OS as a prefix, as AVOCADO_OS_BUILD_ID already has.
 AVOCADO_TARGET ??= ""
 OS_RELEASE_FIELDS:append = " AVOCADO_TARGET"
 OS_RELEASE_UNQUOTED_FIELDS:append = " AVOCADO_TARGET"
