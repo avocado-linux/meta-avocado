@@ -25,8 +25,8 @@ trap 'rm -rf "$work"' EXIT
 # id N: a machine-id made from the number N.
 id() { printf '%032x' "$1"; }
 
-# setup: a new root with an empty journal, the build defaults (5 boots,
-# 256 MiB) and a systemctl stub that reports no journald.
+# setup: a new root with an empty journal, KEEP_BOOTS=5 (the build default is
+# 20), MAX_USE_MIB=256 and a systemctl stub that reports no journald.
 setup() {
   r=$work/root
   rm -rf "$r"
@@ -156,6 +156,76 @@ current 7
 printf 'KEEP_BOOTS=0\nMAX_USE_MIB=0\n' >"$r/usr/lib/avocado/journal-cleanup.conf"
 run >/dev/null
 [ "$(left)" = 7 ] && ok "0 disables both limits" || bad "left $(left)"
+
+echo "boot order without a clock"
+# Each boot starts at the same time and the flush stamps the directory 5 to 9
+# seconds later, as on a board without an RTC. The clock does not show which
+# boot is newer; only the boot-order file does.
+setup
+for n in 1 2 3 4 5 6 7 8; do
+  d=$r/var/log/journal/$(id "$n")
+  mkdir -p "$d"
+  dd if=/dev/zero of="$d/system.journal" bs=1024 count=4 2>/dev/null
+  touch -t "2026010100$(printf '%02d' $((5 + (n * 7) % 5)))" "$d"
+  current "$n"
+  run >/dev/null
+done
+has 8 && has 7 && has 6 && has 5 && has 4 && ok "after 8 boots the 5 newest boots are kept" || bad "kept $(ls "$r/var/log/journal")"
+has 3 || has 2 || has 1 && bad "an older boot is left" || ok "the 3 oldest boots are removed"
+[ "$(cat "$r/var/lib/avocado-journal-cleanup/boot-order" | wc -l | tr -d ' ')" = 5 ] && ok "the boot-order file drops removed boots" || bad "boot-order: $(cat "$r/var/lib/avocado-journal-cleanup/boot-order")"
+# The newest boot gets the oldest modification time.
+touch -t 202001010000 "$r/var/log/journal/$(id 8)"
+boot 9 4
+touch -t 202001010000 "$r/var/log/journal/$(id 9)"
+current 9
+run >/dev/null
+has 8 && has 9 && ! has 4 && ok "a modification time in the past does not make a recent boot old" || bad "kept $(ls "$r/var/log/journal")"
+
+echo "boots from before the boot-order file"
+setup
+for n in 1 2 3 4 5 6; do boot "$n" 4; done
+current 6
+run >/dev/null
+boot 7 4
+touch -t 202001010000 "$r/var/log/journal/$(id 7)"
+current 7
+run >/dev/null
+has 7 && has 6 && has 5 && has 4 && has 3 && ! has 2 && ok "unlisted directories are older than listed boots, by modification time" || bad "kept $(ls "$r/var/log/journal")"
+
+echo "boot-order file cannot be written"
+setup
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+current 7
+mkdir -p "$r/var"
+: >"$r/var/lib"
+out=$(run)
+[ "$(left)" = 7 ] && echo "$out" | grep -q "cannot write" && ok "nothing is removed and a message says why" || bad "left $(left): $out"
+
+echo "values out of range"
+setup
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+current 7
+mkdir -p "$r/etc/avocado/journal-cleanup.conf.d"
+printf 'KEEP_BOOTS=99999999999999999999\nMAX_USE_MIB=9007199254740992\n' >"$r/etc/avocado/journal-cleanup.conf.d/50.conf"
+out=$(run)
+[ "$(left)" = 5 ] && ok "a value with more than 7 digits is ignored, the earlier value stays" || bad "left $(left): $out"
+echo "$out" | grep -q "from 0 to 9999999" && ok "a message says why" || bad "no message: $out"
+printf 'KEEP_BOOTS=0009999999\nMAX_USE_MIB=9999999\n' >"$r/etc/avocado/journal-cleanup.conf.d/50.conf"
+boot 8 4
+current 8
+out=$(run)
+[ "$(left)" = 6 ] && ok "the largest values keep every boot" || bad "left $(left): $out"
+
+echo "other entries do not count toward MAX_USE_MIB"
+setup
+mkdir -p "$r/var/log/journal/remote"
+dd if=/dev/zero of="$r/var/log/journal/remote/remote.journal" bs=1024 count=1500 2>/dev/null
+echo "MAX_USE_MIB=1" >"$r/usr/lib/avocado/journal-cleanup.conf"
+for n in 1 2 3; do boot "$n" 100; done
+current 3
+out=$(run)
+[ "$(left)" = 4 ] && ok "a 1500 KiB remote directory does not remove boots" || bad "left $(left): $out"
+echo "$out" | grep -q "SystemMaxUse" && bad "wrong message: $out" || ok "no message about the current boot"
 
 echo "no journal directory"
 setup

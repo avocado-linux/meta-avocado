@@ -8,13 +8,19 @@
 #
 # The script keeps the KEEP_BOOTS newest boot directories (the current boot is
 # one of them). Then it removes the oldest of the directories it kept until the
-# journal uses MAX_USE_MIB or less. It never removes the directory of the
-# current machine-id or a directory where journald has an open file. A value
-# of 0 disables that limit. Entries in /var/log/journal that are not boot
-# directories (names other than 32 hex digits) are not touched.
+# boot directories use MAX_USE_MIB or less. It never removes the directory of
+# the current machine-id or a directory where journald has an open file. A
+# value of 0 disables that limit. Entries in /var/log/journal that are not boot
+# directories (names other than 32 hex digits) are not touched and do not count
+# toward MAX_USE_MIB.
 #
-# Boot directories are sorted by their modification time. journald changes it
-# when it creates or rotates a journal file in the directory.
+# Boot order does not come from the clock. A device without an RTC can start
+# every boot at the same time, so modification times do not show which boot is
+# newer. On each run, the script adds the current machine-id to the end of
+# /var/lib/avocado-journal-cleanup/boot-order, and a later line is a newer
+# boot. Directories that are not in that file (for example from before this
+# script was installed) are older than all listed boots, and are sorted among
+# themselves by modification time.
 #
 # Settings are KEY=VALUE lines. The script reads these files in this order,
 # and the last value it reads wins:
@@ -27,7 +33,11 @@ set -u
 
 root=${AVOCADO_JOURNAL_CLEANUP_ROOT:-}
 jdir=$root/var/log/journal
-keep_boots=5
+# Not under /var/lib/avocado: avocado-extension.service runs when that
+# directory is not empty.
+statedir=$root/var/lib/avocado-journal-cleanup
+order=$statedir/boot-order
+keep_boots=20
 max_use_mib=256
 
 log() {
@@ -50,18 +60,20 @@ load_conf() {
     esac
     key=${line%%=*}
     val=${line#*=}
-    case $val in
-      '' | *[!0-9]*)
-        log "$1: ignored '$line': the value must be a whole number"
-        continue
-        ;;
-    esac
     # Remove leading zeros, so that the shell does not read the value as octal.
-    val=$(printf '%s' "$val" | sed 's/^0*//')
-    [ -n "$val" ] || val=0
+    num=$(printf '%s' "$val" | sed 's/^0*//')
+    case $val in
+      '' | *[!0-9]*) num=bad ;;
+    esac
+    # 7 digits at most, so that MAX_USE_MIB * 1024 cannot overflow.
+    if [ "$num" = bad ] || [ ${#num} -gt 7 ]; then
+      log "$1: ignored '$line': the value must be a whole number from 0 to 9999999"
+      continue
+    fi
+    [ -n "$num" ] || num=0
     case $key in
-      KEEP_BOOTS) keep_boots=$val ;;
-      MAX_USE_MIB) max_use_mib=$val ;;
+      KEEP_BOOTS) keep_boots=$num ;;
+      MAX_USE_MIB) max_use_mib=$num ;;
       *) log "$1: ignored unknown key '$key'" ;;
     esac
   done <"$1"
@@ -108,6 +120,25 @@ size_kib() {
   du -sk "$1" 2>/dev/null | cut -f1
 }
 
+# Add the boots in $1 to the end of the boot-order file, and drop the lines of
+# directories that no longer exist. Prints the boots in the file, oldest first.
+record_order() {
+  mkdir -p "$statedir" 2>/dev/null || return 1
+  {
+    if [ -f "$order" ]; then
+      grep -E '^[0-9a-f]{32}$' "$order" | while IFS= read -r d; do
+        case " $1 " in
+          *" $d "*) continue ;;
+        esac
+        [ -d "$jdir/$d" ] && echo "$d"
+      done
+    fi
+    for d in $1; do
+      echo "$d"
+    done
+  } >"$order.new" && mv -f "$order.new" "$order" && cat "$order"
+}
+
 removed=0
 remove() {
   if rm -rf "${jdir:?}/$1"; then
@@ -132,23 +163,45 @@ if [ ! -d "$jdir" ]; then
   exit 0
 fi
 
+this_boot=$(current_id) || this_boot=$(journald_dirs | head -n 1)
 protect=$({
-  current_id
+  echo "$this_boot"
   journald_dirs
 } | tr '\n' ' ')
-if [ -z "$(printf '%s' "$protect" | tr -d ' ')" ]; then
+if [ -z "$this_boot" ]; then
   log "cannot find the journal directory of this boot, nothing removed"
   exit 0
 fi
 
-# Boot directories, newest first. ls sorts by time, which a glob cannot do. The
-# grep keeps only whole lines of 32 hex digits, so other names are dropped.
-# shellcheck disable=SC2010
-ids=$(cd "$jdir" && ls -1t | grep -E '^[0-9a-f]{32}$')
+if ! listed=$(record_order "$this_boot"); then
+  log "cannot write $order, nothing removed"
+  exit 0
+fi
+listed=$(printf '%s\n' "$listed" | tr '\n' ' ')
 
+# Boot directories, newest first: the listed boots from the end of the file,
+# then the others by modification time. ls sorts by time, which a glob cannot
+# do. The grep keeps only whole lines of 32 hex digits, so other names are
+# dropped.
+newest_first=
+for d in $listed; do
+  newest_first="$d $newest_first"
+done
+# shellcheck disable=SC2010
+for d in $(cd "$jdir" && ls -1t | grep -E '^[0-9a-f]{32}$'); do
+  case " $listed " in
+    *" $d "*) ;;
+    *) newest_first="$newest_first $d" ;;
+  esac
+done
+
+ids=
 kept=0
-for d in $ids; do
-  if [ -d "$jdir/$d" ] && is_protected "$d"; then
+used=0
+for d in $newest_first; do
+  [ -d "$jdir/$d" ] || continue
+  ids="$ids $d"
+  if is_protected "$d"; then
     kept=$((kept + 1))
   fi
 done
@@ -157,7 +210,6 @@ done
 # oldest first.
 older=
 for d in $ids; do
-  [ -d "$jdir/$d" ] || continue
   is_protected "$d" && continue
   if [ "$keep_boots" -eq 0 ] || [ "$kept" -lt "$keep_boots" ]; then
     kept=$((kept + 1))
@@ -167,20 +219,33 @@ for d in $ids; do
   fi
 done
 
-used=$(size_kib "$jdir")
+for d in $ids; do
+  if [ -d "$jdir/$d" ]; then
+    used=$((used + $(size_kib "$jdir/$d")))
+  fi
+done
 if [ "$max_use_mib" -gt 0 ]; then
   limit=$((max_use_mib * 1024))
   for d in $older; do
     [ "$used" -le "$limit" ] && break
     size=$(size_kib "$jdir/$d")
-    if remove "$d" "$size" "the journal uses more than MAX_USE_MIB=$max_use_mib"; then
+    if remove "$d" "$size" "the boot directories use more than MAX_USE_MIB=$max_use_mib"; then
       used=$((used - size))
       kept=$((kept - 1))
     fi
   done
   if [ "$used" -gt "$limit" ]; then
-    log "the journal uses $used KiB, more than MAX_USE_MIB=$max_use_mib, in directories of this boot; journald limits these with SystemMaxUse"
+    log "the boot directories use $used KiB, more than MAX_USE_MIB=$max_use_mib, and only directories of this boot are left; journald limits these with SystemMaxUse"
   fi
 fi
 
-log "kept $kept boot directories, removed $removed, the journal uses $used KiB"
+# Drop the boots removed by this run from the boot-order file.
+if [ "$removed" -gt 0 ]; then
+  while IFS= read -r d; do
+    if [ -d "$jdir/$d" ]; then
+      echo "$d"
+    fi
+  done <"$order" >"$order.new" && mv -f "$order.new" "$order"
+fi
+
+log "kept $kept boot directories, removed $removed, the boot directories use $used KiB"

@@ -19,10 +19,12 @@ S = "${WORKDIR}"
 inherit allarch systemd
 
 # The number of boot directories to keep in /var/log/journal, the current boot
-# included. 0 disables this limit.
-AVOCADO_JOURNAL_KEEP_BOOTS ?= "5"
-# Remove the oldest boot directories until /var/log/journal uses this many MiB
-# or less. The current boot is never removed. 0 disables this limit.
+# included. 0 disables this limit. At about 6 MiB per boot, 20 boots stay below
+# MAX_USE_MIB, so on a busy device the size limit removes boots first.
+AVOCADO_JOURNAL_KEEP_BOOTS ?= "20"
+# Remove the oldest boot directories until the boot directories in
+# /var/log/journal use this many MiB or less. The current boot is never
+# removed. 0 disables this limit.
 AVOCADO_JOURNAL_MAX_USE_MIB ?= "256"
 
 SYSTEMD_SERVICE:${PN} = "avocado-journal-cleanup.service"
@@ -30,8 +32,8 @@ SYSTEMD_SERVICE:${PN} = "avocado-journal-cleanup.service"
 do_install() {
     for v in "${AVOCADO_JOURNAL_KEEP_BOOTS}" "${AVOCADO_JOURNAL_MAX_USE_MIB}"; do
         case "$v" in
-        '' | *[!0-9]*)
-            bbfatal "AVOCADO_JOURNAL_KEEP_BOOTS and AVOCADO_JOURNAL_MAX_USE_MIB must be whole numbers, got '$v'"
+        '' | *[!0-9]* | ????????*)
+            bbfatal "AVOCADO_JOURNAL_KEEP_BOOTS and AVOCADO_JOURNAL_MAX_USE_MIB must be whole numbers from 0 to 9999999, got '$v'"
             ;;
         esac
     done
