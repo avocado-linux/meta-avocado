@@ -60,6 +60,7 @@ RDEPENDS:${PN} = " \
   netbase \
   avocadoctl \
   avocado-users \
+  ${@bb.utils.contains('DISTRO_FEATURES','systemd','avocado-journal-cleanup','',d)} \
   btrfs-tools \
   ${@bb.utils.contains('AVOCADO_SECURITY_CAPABILITIES', 'encrypted-var', 'cryptsetup-var-udev cryptsetup cryptsetup-var-posture', '', d)} \
   ${@bb.utils.contains('DISTRO_FEATURES','zram','systemd-zram-generator','',d)} \
