@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Host test: build a fake /var/log/journal with boot directories of known age
+# and size, run avocado-journal-cleanup against it, and check which directories
+# are left. systemctl is a stub; a fake /proc holds journald's open files.
+# ok/bad only print and count and cannot fail, so A && ok || bad is an if-else.
+# shellcheck disable=SC2015
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+script=$here/../files/avocado-journal-cleanup
+conf=$here/../files/journal-cleanup.conf
+pass=0
+fail=0
+ok() {
+  echo "  ok   - $1"
+  pass=$((pass + 1))
+}
+bad() {
+  echo "  FAIL - $1"
+  fail=$((fail + 1))
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# id N: a machine-id made from the number N.
+id() { printf '%032x' "$1"; }
+
+# setup: a new root with an empty journal, the build defaults (5 boots,
+# 256 MiB) and a systemctl stub that reports no journald.
+setup() {
+  r=$work/root
+  rm -rf "$r"
+  mkdir -p "$r/var/log/journal" "$r/etc" "$r/run" "$r/usr/lib/avocado" "$work/bin"
+  sed -e 's/@KEEP_BOOTS@/5/' -e 's/@MAX_USE_MIB@/256/' "$conf" >"$r/usr/lib/avocado/journal-cleanup.conf"
+  echo 0 >"$work/journald-pid"
+  cat >"$work/bin/systemctl" <<S
+#!/bin/sh
+cat "$work/journald-pid"
+S
+  chmod +x "$work/bin/systemctl"
+}
+
+# boot N KIB: a boot directory for machine-id N with a KIB KiB journal file and
+# a modification time N hours after a fixed date, so a larger N is newer.
+boot() {
+  d=$r/var/log/journal/$(id "$1")
+  mkdir -p "$d"
+  dd if=/dev/zero of="$d/system.journal" bs=1024 count="$2" 2>/dev/null
+  touch -t "$(printf '202601%02d%02d00' $((1 + $1 / 24)) $(($1 % 24)))" "$d"
+}
+
+current() { id "$1" >"$r/etc/machine-id"; }
+
+run() { PATH="$work/bin:$PATH" AVOCADO_JOURNAL_CLEANUP_ROOT="$r" sh "$script"; }
+
+has() { [ -d "$r/var/log/journal/$(id "$1")" ]; }
+
+left() { find "$r/var/log/journal" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' '; }
+
+echo "KEEP_BOOTS"
+setup
+for n in 1 2 3 4 5 6 7 8; do boot "$n" 4; done
+boot 9 4
+current 9
+out=$(run)
+[ "$(left)" = 5 ] && ok "9 boots, KEEP_BOOTS=5: 5 directories are left" || bad "left $(left): $out"
+has 9 && has 8 && has 7 && has 6 && has 5 && ok "the 5 newest are kept" || bad "wrong ones kept: $out"
+has 4 || has 1 && bad "an old directory is left: $out" || ok "the 4 oldest are removed"
+echo "$out" | grep -q "removed 4" && ok "the summary counts 4 removals" || bad "summary: $out"
+
+echo "the current boot always counts and is kept"
+setup
+for n in 2 3 4 5 6 7; do boot "$n" 4; done
+boot 1 4
+current 1
+run >/dev/null
+has 1 && ok "the current boot is kept although it is the oldest directory" || bad "current removed"
+[ "$(left)" = 5 ] && has 7 && has 4 && ! has 3 && ok "it is one of the 5: the 4 newest others are kept" || bad "left $(left)"
+
+echo "MAX_USE_MIB"
+setup
+mkdir -p "$r/etc/avocado/journal-cleanup.conf.d"
+echo "MAX_USE_MIB=1" >"$r/etc/avocado/journal-cleanup.conf.d/50-size.conf"
+for n in 1 2 3 4; do boot "$n" 400; done
+current 4
+out=$(run)
+has 4 && has 3 && ! has 2 && ! has 1 && ok "4 x 400 KiB, MAX_USE_MIB=1: the 2 oldest are removed" || bad "size rule: $out"
+[ "$(du -sk "$r/var/log/journal" | cut -f1)" -le 1024 ] && ok "the journal is at or below 1 MiB" || bad "still $(du -sk "$r/var/log/journal")"
+
+echo "the current boot alone above MAX_USE_MIB"
+setup
+echo "MAX_USE_MIB=1" >"$r/usr/lib/avocado/journal-cleanup.conf"
+boot 1 100
+boot 2 1500
+current 2
+out=$(run)
+has 2 && ! has 1 && ok "the other boot is removed, the current boot is kept" || bad "big current: $out"
+echo "$out" | grep -q "SystemMaxUse" && ok "a message explains the current boot is above the limit" || bad "no message: $out"
+
+echo "no machine-id"
+setup
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+out=$(run)
+[ "$(left)" = 7 ] && ok "no machine-id and no journald: nothing is removed" || bad "removed without a current boot: $out"
+echo "$out" | grep -q "cannot find" && ok "a message says why" || bad "no message: $out"
+echo "garbage" >"$r/etc/machine-id"
+run >/dev/null
+[ "$(left)" = 7 ] && ok "an invalid machine-id is not used" || bad "used an invalid machine-id"
+
+echo "machine-id from /run"
+: >"$r/etc/machine-id"
+id 2 >"$r/run/machine-id"
+run >/dev/null
+has 2 && [ "$(left)" = 5 ] && ok "an empty /etc/machine-id falls back to /run/machine-id" || bad "left $(left)"
+
+echo "journald's open directory"
+setup
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+current 7
+mkdir -p "$r/proc/4242/fd"
+ln -s "/var/volatile/log/journal/$(id 1)/system.journal" "$r/proc/4242/fd/30"
+ln -s "/dev/null" "$r/proc/4242/fd/0"
+echo 4242 >"$work/journald-pid"
+run >/dev/null
+has 1 && has 7 && ok "a directory with a file open in journald is kept" || bad "open directory removed"
+[ "$(left)" = 5 ] && has 6 && has 4 && ! has 3 && ok "it counts as one of the 5" || bad "left $(left)"
+: >"$r/etc/machine-id"
+rm -rf "$r/var/log/journal/$(id 7)"
+out=$(run)
+has 1 && ok "journald's open directory is enough when there is no machine-id" || bad "open dir: $out"
+
+echo "other entries"
+setup
+mkdir -p "$r/var/log/journal/remote" "$r/var/log/journal/$(id 1).ns"
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+touch -t 202001010000 "$r/var/log/journal/remote" "$r/var/log/journal/$(id 1).ns"
+current 7
+run >/dev/null
+[ -d "$r/var/log/journal/remote" ] && [ -d "$r/var/log/journal/$(id 1).ns" ] && ok "names that are not a machine-id are not touched" || bad "other entry removed"
+
+echo "settings"
+setup
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+current 7
+mkdir -p "$r/usr/lib/avocado/journal-cleanup.conf.d" "$r/etc/avocado/journal-cleanup.conf.d"
+echo "KEEP_BOOTS=3" >"$r/usr/lib/avocado/journal-cleanup.conf.d/10.conf"
+printf '# comment\n\nKEEP_BOOTS = 02\nMAX_USE_MIB=lots\nOTHER=1\n' >"$r/etc/avocado/journal-cleanup.conf.d/20.conf"
+out=$(run)
+[ "$(left)" = 2 ] && has 7 && has 6 && ok "/etc drop-in wins, spaces and a leading zero are accepted" || bad "left $(left): $out"
+echo "$out" | grep -q "ignored 'MAX_USE_MIB=lots'" && ok "an invalid value is reported and ignored" || bad "invalid value: $out"
+echo "$out" | grep -q "unknown key 'OTHER'" && ok "an unknown key is reported" || bad "unknown key: $out"
+
+setup
+for n in 1 2 3 4 5 6 7; do boot "$n" 400; done
+current 7
+printf 'KEEP_BOOTS=0\nMAX_USE_MIB=0\n' >"$r/usr/lib/avocado/journal-cleanup.conf"
+run >/dev/null
+[ "$(left)" = 7 ] && ok "0 disables both limits" || bad "left $(left)"
+
+echo "no journal directory"
+setup
+rm -rf "$r/var/log/journal"
+current 1
+out=$(run)
+rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "does not exist" && ok "no /var/log/journal: exit 0" || bad "rc $rc: $out"
+
+echo
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]

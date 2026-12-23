@@ -1,0 +1,186 @@
+#!/bin/sh
+# Remove the persistent journal directories of old boots.
+#
+# Avocado OS gives the device a new machine-id on every boot. journald writes
+# the persistent journal to /var/log/journal/<machine-id>/ and applies its size
+# limits to the directory of the current machine-id only. Without this script,
+# /var/log/journal gets one more directory on each boot until /var is full.
+#
+# The script keeps the KEEP_BOOTS newest boot directories (the current boot is
+# one of them). Then it removes the oldest of the directories it kept until the
+# journal uses MAX_USE_MIB or less. It never removes the directory of the
+# current machine-id or a directory where journald has an open file. A value
+# of 0 disables that limit. Entries in /var/log/journal that are not boot
+# directories (names other than 32 hex digits) are not touched.
+#
+# Boot directories are sorted by their modification time. journald changes it
+# when it creates or rotates a journal file in the directory.
+#
+# Settings are KEY=VALUE lines. The script reads these files in this order,
+# and the last value it reads wins:
+#   /usr/lib/avocado/journal-cleanup.conf       defaults from the build
+#   /usr/lib/avocado/journal-cleanup.conf.d/*.conf
+#   /etc/avocado/journal-cleanup.conf.d/*.conf  for example from a confext
+#
+# AVOCADO_JOURNAL_CLEANUP_ROOT is put in front of every path (for tests).
+set -u
+
+root=${AVOCADO_JOURNAL_CLEANUP_ROOT:-}
+jdir=$root/var/log/journal
+keep_boots=5
+max_use_mib=256
+
+log() {
+  echo "avocado-journal-cleanup: $*"
+}
+
+# True when $1 is a machine-id: 32 lowercase hex digits.
+is_id() {
+  case $1 in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  [ ${#1} -eq 32 ]
+}
+
+load_conf() {
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=$(printf '%s' "$line" | tr -d ' \t\r')
+    case $line in
+      '' | '#'*) continue ;;
+    esac
+    key=${line%%=*}
+    val=${line#*=}
+    case $val in
+      '' | *[!0-9]*)
+        log "$1: ignored '$line': the value must be a whole number"
+        continue
+        ;;
+    esac
+    # Remove leading zeros, so that the shell does not read the value as octal.
+    val=$(printf '%s' "$val" | sed 's/^0*//')
+    [ -n "$val" ] || val=0
+    case $key in
+      KEEP_BOOTS) keep_boots=$val ;;
+      MAX_USE_MIB) max_use_mib=$val ;;
+      *) log "$1: ignored unknown key '$key'" ;;
+    esac
+  done <"$1"
+}
+
+# The machine-id of this boot. The root filesystem is read-only, so PID 1 puts
+# the ID in /run/machine-id and bind-mounts it on /etc/machine-id.
+current_id() {
+  for f in "$root/etc/machine-id" "$root/run/machine-id"; do
+    [ -r "$f" ] || continue
+    id=$(head -n 1 "$f" 2>/dev/null)
+    if is_id "$id"; then
+      echo "$id"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# The boot directories where journald has an open file.
+journald_dirs() {
+  pid=$(systemctl show -p MainPID --value systemd-journald.service 2>/dev/null) || return 0
+  case $pid in
+    '' | 0 | *[!0-9]*) return 0 ;;
+  esac
+  for fd in "$root/proc/$pid/fd/"*; do
+    target=$(readlink "$fd" 2>/dev/null) || continue
+    dir=${target%/*}
+    dir=${dir##*/}
+    if is_id "$dir"; then
+      echo "$dir"
+    fi
+  done
+}
+
+is_protected() {
+  case " $protect " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+size_kib() {
+  du -sk "$1" 2>/dev/null | cut -f1
+}
+
+removed=0
+remove() {
+  if rm -rf "${jdir:?}/$1"; then
+    removed=$((removed + 1))
+    log "removed $1 ($2 KiB): $3"
+    return 0
+  fi
+  log "could not remove $jdir/$1"
+  return 1
+}
+
+for f in "$root/usr/lib/avocado/journal-cleanup.conf" \
+  "$root"/usr/lib/avocado/journal-cleanup.conf.d/*.conf \
+  "$root"/etc/avocado/journal-cleanup.conf.d/*.conf; do
+  if [ -f "$f" ]; then
+    load_conf "$f"
+  fi
+done
+
+if [ ! -d "$jdir" ]; then
+  log "$jdir does not exist, nothing to do"
+  exit 0
+fi
+
+protect=$({
+  current_id
+  journald_dirs
+} | tr '\n' ' ')
+if [ -z "$(printf '%s' "$protect" | tr -d ' ')" ]; then
+  log "cannot find the journal directory of this boot, nothing removed"
+  exit 0
+fi
+
+# Boot directories, newest first. ls sorts by time, which a glob cannot do. The
+# grep keeps only whole lines of 32 hex digits, so other names are dropped.
+# shellcheck disable=SC2010
+ids=$(cd "$jdir" && ls -1t | grep -E '^[0-9a-f]{32}$')
+
+kept=0
+for d in $ids; do
+  if [ -d "$jdir/$d" ] && is_protected "$d"; then
+    kept=$((kept + 1))
+  fi
+done
+
+# Directories kept by the KEEP_BOOTS rule that the size rule can still remove,
+# oldest first.
+older=
+for d in $ids; do
+  [ -d "$jdir/$d" ] || continue
+  is_protected "$d" && continue
+  if [ "$keep_boots" -eq 0 ] || [ "$kept" -lt "$keep_boots" ]; then
+    kept=$((kept + 1))
+    older="$d $older"
+  else
+    remove "$d" "$(size_kib "$jdir/$d")" "more than KEEP_BOOTS=$keep_boots boots"
+  fi
+done
+
+used=$(size_kib "$jdir")
+if [ "$max_use_mib" -gt 0 ]; then
+  limit=$((max_use_mib * 1024))
+  for d in $older; do
+    [ "$used" -le "$limit" ] && break
+    size=$(size_kib "$jdir/$d")
+    if remove "$d" "$size" "the journal uses more than MAX_USE_MIB=$max_use_mib"; then
+      used=$((used - size))
+      kept=$((kept - 1))
+    fi
+  done
+  if [ "$used" -gt "$limit" ]; then
+    log "the journal uses $used KiB, more than MAX_USE_MIB=$max_use_mib, in directories of this boot; journald limits these with SystemMaxUse"
+  fi
+fi
+
+log "kept $kept boot directories, removed $removed, the journal uses $used KiB"
