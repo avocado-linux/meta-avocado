@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Mon, 9 Nov 2026 15:09:23 -0500
+Subject: [PATCH 2/2] recipes: unpack paths for wrynose (UNPACKDIR)
+
+OE-core wrynose unpacks into ${UNPACKDIR} (${WORKDIR}/sources), git
+sources into ${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}, and rejects
+S = ${WORKDIR}. Point S, LIC_FILES_CHKSUM and install paths there.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ .../kernel-modules/kernel-module-murata-cyw-fmac_git.bb       | 2 +-
+ .../recipes-kernel/kernel-modules/kernel-module-rswlan_git.bb | 2 +-
+ .../recipes-support/quickdraw-init/quickdraw-init_1.0.bb      | 4 ++--
+ .../v4l2-init-scripts/v4l2-init-scripts_1.0.bb                | 2 +-
+ .../recipes-kernel/linux-firmware/linux-firmware-sr-rz_git.bb | 2 +-
+ 5 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-murata-cyw-fmac_git.bb b/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-murata-cyw-fmac_git.bb
+index f90d98d..af54e26 100644
+--- a/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-murata-cyw-fmac_git.bb
++++ b/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-murata-cyw-fmac_git.bb
+@@ -6,7 +6,7 @@ SRC_URI = "git://github.com/SolidRun/cyw-fmac.git;protocol=https;branch=imx-kirk
+ SRCREV = "4939b3eb11d3b9b13c62589ee732f59b1f55bf83"
+ LIC_FILES_CHKSUM = "file://${COREBASE}/meta/files/common-licenses/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ inherit module
+ 
+diff --git a/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-rswlan_git.bb b/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-rswlan_git.bb
+index 29cbbd9..1846b84 100644
+--- a/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-rswlan_git.bb
++++ b/meta-rzv2n/recipes-kernel/kernel-modules/kernel-module-rswlan_git.bb
+@@ -6,7 +6,7 @@ SRC_URI = "git://github.com/SolidRun/rswlan.git;protocol=https;branch=develop"
+ SRCREV = "da495193c45ce6602d4befb886378bb082d342c3"
+ LIC_FILES_CHKSUM = "file://${COREBASE}/meta/files/common-licenses/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ inherit module
+ 
+diff --git a/meta-rzv2n/recipes-support/quickdraw-init/quickdraw-init_1.0.bb b/meta-rzv2n/recipes-support/quickdraw-init/quickdraw-init_1.0.bb
+index 484e2b7..6a4ba9b 100644
+--- a/meta-rzv2n/recipes-support/quickdraw-init/quickdraw-init_1.0.bb
++++ b/meta-rzv2n/recipes-support/quickdraw-init/quickdraw-init_1.0.bb
+@@ -12,7 +12,7 @@ SRC_URI = " \
+     file://quickdraw.service \
+ "
+ 
+-S = "${WORKDIR}/deploy_quick_draw_v1.2"
++S = "${UNPACKDIR}/deploy_quick_draw_v1.2"
+ 
+ SYSTEMD_AUTO_ENABLE = "enable"
+ SYSTEMD_SERVICE:${PN} = "quickdraw.service"
+@@ -31,7 +31,7 @@ do_install() {
+ 
+     # Install systemd service
+     install -d ${D}${systemd_unitdir}/system
+-    install -m 0644 ${WORKDIR}/quickdraw.service ${D}${systemd_unitdir}/system/quickdraw.service
++    install -m 0644 ${UNPACKDIR}/quickdraw.service ${D}${systemd_unitdir}/system/quickdraw.service
+ }
+ 
+ FILES:${PN} = " \
+diff --git a/meta-rzv2n/recipes-support/v4l2-init-scripts/v4l2-init-scripts_1.0.bb b/meta-rzv2n/recipes-support/v4l2-init-scripts/v4l2-init-scripts_1.0.bb
+index 3d86d84..9beae1c 100644
+--- a/meta-rzv2n/recipes-support/v4l2-init-scripts/v4l2-init-scripts_1.0.bb
++++ b/meta-rzv2n/recipes-support/v4l2-init-scripts/v4l2-init-scripts_1.0.bb
+@@ -13,7 +13,7 @@ SRC_URI = "file://v4l2n-init-imx678-dev.sh \
+            file://debayer_raw12_to_bmp.py \
+            "
+ 
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ do_install() {
+     install -d ${D}/root
+diff --git a/meta/recipes-kernel/linux-firmware/linux-firmware-sr-rz_git.bb b/meta/recipes-kernel/linux-firmware/linux-firmware-sr-rz_git.bb
+index 23516c0..9aef5c8 100644
+--- a/meta/recipes-kernel/linux-firmware/linux-firmware-sr-rz_git.bb
++++ b/meta/recipes-kernel/linux-firmware/linux-firmware-sr-rz_git.bb
+@@ -19,7 +19,7 @@ LIC_FILES_CHKSUM = " \
+ 	file://overlay/common/lib/firmware/renesas/LICENSE.da16200;md5=59fc8504af5dd513a2addda68571f157 \
+ "
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ do_install:append() {
+ 	# create destination directories
