@@ -12,6 +12,15 @@ rootdev=/dev/mmcblk0p5
 kernel_addr_r=0x1000000
 ramdisk_addr_r=0x4800000
 
+# pstore: reserve 1 MiB of RAM for ramoops. QEMU has no device tree here, so
+# memmap= takes the range out of the e820 RAM map (KASLR also keeps the kernel
+# out of it) and the ramoops.* arguments point the backend at it. 0x10000000
+# is above the kernel and the initramfs that U-Boot loads, and below the top
+# of RAM where U-Boot moves itself, for guests with 512 MiB of RAM or more.
+# QEMU does not clear RAM on a guest reset, so the record of a panic survives
+# the reboot that CONFIG_PANIC_TIMEOUT starts.
+pstore_args=memmap=1M$0x10000000 ramoops.mem_address=0x10000000 ramoops.mem_size=0x100000 ramoops.record_size=0x20000 ramoops.console_size=0
+
 # Calculate partition based on avocado_boot_slot
 avocado_boot_init=\
   if test -n "${avocado_boot_slot}"; then\
@@ -48,7 +57,7 @@ avocado_boot_init=\
   else\
     setenv bootargs console=${console} rootwait systemd.tpm2_wait=false;\
   fi;\
-  setenv bootargs ${bootargs} ${cmdline_extra};
+  setenv bootargs ${bootargs} ${pstore_args} ${cmdline_extra};
 
 load_image=load ${devtype} ${devnum}:${bootpart} ${kernel_addr_r} ${kernel_file}
 load_initramfs=load ${devtype} ${devnum}:${bootpart} ${ramdisk_addr_r} ${initramfs_file}
