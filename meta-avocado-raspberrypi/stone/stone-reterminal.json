@@ -86,6 +86,7 @@
               { "in": "vc4-kms-v3d-pi4.dtbo", "out": "overlays/vc4-kms-v3d-pi4.dtbo" },
               { "in": "i2c3.dtbo", "out": "overlays/i2c3.dtbo" },
               { "in": "dwc2.dtbo", "out": "overlays/dwc2.dtbo" },
+              { "in": "ramoops-pi4.dtbo", "out": "overlays/ramoops-pi4.dtbo" },
               "bcm2711-rpi-4-b.dtb",
               "bcm2711-rpi-400.dtb",
               "bcm2711-rpi-cm4.dtb",
