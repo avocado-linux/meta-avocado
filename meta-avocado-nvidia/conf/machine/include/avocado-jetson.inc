@@ -1,5 +1,17 @@
 MACHINE_FEATURES:append = " optee"
 
+# boot.img holds 511 bytes of kernel command line, shared by the machine's
+# KERNEL_ARGS, the rootfs pins provisioning adds (120 bytes) and the project's
+# kernel.cmdline_extra. The 39.2.2 pin adds a ramoops pstore backend to the
+# Orin KERNEL_ARGS; its 51 bytes leave too little for a project: on AGX Orin
+# 35 bytes, against 86 without it. The 39.2.1 line had neither argument.
+#
+# devtool-debt: Orin ships without the ramoops pstore backend L4T 39.2.2 sets.
+# Ceiling: kernel logs of a crash are kept only by the default pstore backend.
+# Upgrade trigger: the command line no longer has to fit boot.img's 511 bytes,
+# or a board needs ramoops crash logs.
+KERNEL_ARGS:remove = "efi_pstore.pstore_disable=1 pstore.backend=ramoops"
+
 # Build NVIDIA's OP-TEE fTPM TA + ftpm-helper PTA into BL32 (meta-tegra's
 # optee-l4t.inc defaults this to 1 on tegra264/Thor and 0 on tegra234/Orin;
 # every Avocado Jetson gets it). optee-client then ships

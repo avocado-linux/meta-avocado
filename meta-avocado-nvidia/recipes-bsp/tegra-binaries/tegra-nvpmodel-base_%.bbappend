@@ -1,9 +1,13 @@
 # One Orin NX / Orin Nano (P3767) image boots every module SKU, but the base
 # recipe installs only ${NVPMODEL}.conf, so an 8GB Orin NX runs the 16GB power
-# model. Ship every P3767 conf and pick one when nvpmodel.service starts, from
-# the device-tree compatible, as NVIDIA's nvpower.sh does on JetPack. /etc is
-# read-only here, so the pick lands in /run and /etc/nvpmodel.conf points
-# there; until the pick runs, tmpfiles points it at the old single conf.
+# model. Ship every P3767 conf and pick one from the device-tree compatible, as
+# NVIDIA's nvpower.sh does on JetPack. /etc is read-only here, so the pick lands
+# in /run and /etc/nvpmodel.conf points there; until the pick runs, tmpfiles
+# points it at the old single conf.
+#
+# The pick runs from nvpmodel.sh itself: nvpower.sh's GPU udev handler calls it
+# before the first GPU power-on, after which the TPC mask cannot change, and
+# that path does not go through nvpmodel.service.
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 
 SRC_URI += " \
@@ -26,6 +30,7 @@ do_install:append() {
             ${D}${nonarch_libdir}/tmpfiles.d/nvpmodel.conf
         sed -i -e 's,@NVPMODEL@,${NVPMODEL},g' \
             ${D}${libexecdir}/nvpmodel-select ${D}${nonarch_libdir}/tmpfiles.d/nvpmodel.conf
+        sed -i -e "1a ${libexecdir}/nvpmodel-select" ${D}${libexecdir}/nvpmodel.sh
     fi
 }
 

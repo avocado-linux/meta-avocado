@@ -1,29 +1,5 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
-# Extend the hard-coded KCFLAGS on the nvidia-oot recursive sub-make in the
-# top-level Makefile to silence -Werror on the bundled Realtek (rtl8822ce /
-# rtl8852ce) vendor drivers — empty-body, expansion-to-defined,
-# old-style-declaration and restrict warnings live in vendor code we can't
-# reasonably maintain locally. The Makefile hard-codes KCFLAGS on that sub-make
-# line, so an external KCFLAGS / EXTRA_OEMAKE can't reach it.
-#
-# Done with an in-place sed rather than a context patch: the surrounding
-# Makefile lines churn between L4T releases (the static 0014-*.patch rejected
-# on R39.2.0 when the context around line 96 moved). The sed anchors only on
-# the KCFLAGS value so it survives that churn, and is a no-op extension if the
-# Realtek drivers aren't bundled. Warn loudly if the anchor disappears.
-# Own shell task (do_patch is a python task here, so a shell :append would be
-# concatenated into python and fail to parse). Ordered after do_patch so the
-# Makefile is present/patched, and before do_compile so the flags are in effect.
-do_extend_realtek_kcflags() {
-    if grep -q 'KCFLAGS="-Wno-error=address' ${S}/Makefile; then
-        sed -i 's/KCFLAGS="-Wno-error=address\([^"]*\)"/KCFLAGS="-Wno-error=address\1 -Wno-error=empty-body -Wno-error=expansion-to-defined -Wno-error=old-style-declaration -Wno-error=restrict"/' ${S}/Makefile
-    else
-        bbwarn "nvidia-kernel-oot: KCFLAGS anchor not found in ${S}/Makefile; Realtek -Werror workaround not applied (Makefile layout changed?)"
-    fi
-}
-addtask extend_realtek_kcflags after do_patch before do_compile
-
 # nvidia-kernel-oot is built in both the default mc (linux-yocto 6.18) and the
 # jetson-l4t alt mc (linux-noble-nvidia-tegra 6.8). Both builds share a single
 # PR service. Each mc's build gets a distinct PR suffix (different KERNEL_VERSION
@@ -201,24 +177,6 @@ RPROVIDES:packagegroup-avocado-initramfs-modules-oot = "packagegroup-avocado-ini
 # expanded RDEPENDS, so this is now the only path.
 RDEPENDS:packagegroup-avocado-rootfs-modules-oot = "nvidia-kernel-oot-base"
 RDEPENDS:packagegroup-avocado-initramfs-modules-oot = ""
-
-# L4T denylists the out-of-tree tegra-se, tegra-se-kds and tegra-se-nvrng
-# modules in modprobe.d, so NVIDIA's own image never loads them. Upstream moved
-# tegra-se and tegra-se-nvrng out of the base group in OE4T commit c35f6e6d
-# (BSP 39.2.2); tegra-se-kds is only pulled in through tegra-se and follows it.
-#
-# The removal is on the aggregate's dependency list, not on the shared
-# TEGRA_OOT_BASE_DRIVERS: that variable also feeds the all-drivers list, and the
-# module packages must stay built and published for explicit installs.
-# :remove compares expanded tokens, so the names go through the prefix variable;
-# an unprefixed spelling matches nothing and the build still succeeds.
-#
-# devtool-debt: removes names the vendored base group lists at the current pin.
-# Ceiling: valid only while the pin in kas/vendor/nvidia.yml lists these modules
-# in its base group.
-# Upgrade trigger: a pin that moves them out (the BSP 39.2.2 bump), which
-# deletes this block and test_nvidia_kernel_oot_base.py.
-RDEPENDS:${PN}-base:remove = "${KERNEL_MODULE_PACKAGE_PREFIX}kernel-module-tegra-se ${KERNEL_MODULE_PACKAGE_PREFIX}kernel-module-tegra-se-nvrng"
 
 # Thor (T264) needs the full nvidia-kernel-oot-base set in the boot initramfs,
 # not just pcie-tegra264. The PCIe controller driver alone can't probe — its
