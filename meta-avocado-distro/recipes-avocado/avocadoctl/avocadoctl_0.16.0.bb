@@ -5,7 +5,7 @@ inherit cargo cargo-update-recipe-crates pkgconfig systemd useradd
 DEPENDS += "zstd"
 
 SRCBRANCH = "main"
-SRCREV = "aaae958ae93d2b6ec0a5a2a3cdfe84be15997863"
+SRCREV = "139eb25c6308d84e38984831d7d5d5c2fe25c648"
 SRC_URI = " \
     git://git@github.com/avocado-linux/avocado-control.git;protocol=https;nobranch=1;branch=${SRCBRANCH} \
     file://00-avocado.preset \
