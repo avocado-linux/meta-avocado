@@ -26,7 +26,7 @@ trap 'rm -rf "$work"' EXIT
 id() { printf '%032x' "$1"; }
 
 # setup: a new root with an empty journal, KEEP_BOOTS=5 (the build default is
-# 20), MAX_USE_MIB=256 and a systemctl stub that reports no journald.
+# 10), MAX_USE_MIB=256 and a systemctl stub that reports no journald.
 setup() {
   r=$work/root
   rm -rf "$r"

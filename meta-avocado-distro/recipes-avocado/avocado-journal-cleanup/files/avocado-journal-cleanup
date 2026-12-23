@@ -37,7 +37,7 @@ jdir=$root/var/log/journal
 # directory is not empty.
 statedir=$root/var/lib/avocado-journal-cleanup
 order=$statedir/boot-order
-keep_boots=20
+keep_boots=10
 max_use_mib=256
 
 log() {
