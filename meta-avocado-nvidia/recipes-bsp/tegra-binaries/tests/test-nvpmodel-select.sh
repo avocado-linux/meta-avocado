@@ -48,5 +48,38 @@ check 'nvidia,p3768-0000+p3767-0005nvidia,p3767-0005nvidia,tegra234' nvpmodel_p3
 check 'nvidia,p3737-0000+p3701-0000nvidia,p3701-0000nvidia,tegra234' ''
 check '' ''
 
+# nvpower.sh's GPU udev handler runs nvpmodel.sh before the first GPU power-on,
+# without nvpmodel.service, so the installed wrapper must pick the conf itself.
+# Run the bbappend's do_install:append on a stand-in wrapper, then run it.
+bbappend="$here/../tegra-nvpmodel-base_%.bbappend"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+append=$(awk '/^do_install:append\(\) \{/{f=1;next} f&&/^\}/{exit} f' "$bbappend")
+
+wrapper_order() (
+  # These are the variables BitBake sets for the append.
+  # shellcheck disable=SC2034
+  {
+    TEGRA_BOARDID=$1 NVPMODEL_CONFIG_DEFAULT='' NVPMODEL=nvpmodel_p3767_0000
+    D='' B=$work/$1/b UNPACKDIR=$here/../tegra-nvpmodel-base
+    sysconfdir=$work/$1/etc libexecdir=$work/$1/libexec
+    systemd_system_unitdir=$work/$1/units nonarch_libdir=$work/$1/lib
+  }
+  mkdir -p "$B/etc/nvpmodel" "$sysconfdir/nvpmodel" "$libexecdir"
+  touch "$B/etc/nvpmodel/nvpmodel_p3767_0000.conf"
+  printf '#!/bin/bash\necho apply\n' >"$libexecdir/nvpmodel.sh"
+  chmod 755 "$libexecdir/nvpmodel.sh"
+  eval "$append" || exit 1
+  # Replace the installed pick, which reads this host's device tree.
+  printf '#!/bin/sh\necho select\n' >"$libexecdir/nvpmodel-select"
+  chmod 755 "$libexecdir/nvpmodel-select"
+  "$libexecdir/nvpmodel.sh" | tr '\n' ' '
+)
+
+got=$(wrapper_order 3767)
+[ "$got" = 'select apply ' ] && ok "P3767 nvpmodel.sh selects, then applies" || bad "P3767 nvpmodel.sh ran '$got', want 'select apply '"
+got=$(wrapper_order 3701)
+[ "$got" = 'apply ' ] && ok "other modules keep nvpmodel.sh as shipped" || bad "P3701 nvpmodel.sh ran '$got', want 'apply '"
+
 echo "checks: $((pass + fail)) run, $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
