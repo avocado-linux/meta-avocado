@@ -16,7 +16,17 @@ OS_RELEASE_UNQUOTED_FIELDS:append = " AVOCADO_TARGET"
 
 # With the target in it, the file differs per machine, so the package must
 # too. Each target has its own feed repo, which then serves its own copy.
-PACKAGE_ARCH = "${@'${MACHINE_ARCH}' if d.getVar('AVOCADO_TARGET') else 'all'}"
+# An assignment does not stick: os-release inherits allarch, whose
+# RecipePreFinalise handler sets PACKAGE_ARCH back to "all" after the
+# bbappends are parsed. A handler for the same event, registered here, runs
+# after it (as in linux-firmware-rpidistro_%.bbappend). Without a target (the
+# SDK container distro) the package stays "all".
+python avocado_os_release_machine_arch () {
+    if d.getVar("AVOCADO_TARGET"):
+        d.setVar("PACKAGE_ARCH", d.getVar("MACHINE_ARCH"))
+}
+addhandler avocado_os_release_machine_arch
+avocado_os_release_machine_arch[eventmask] = "bb.event.RecipePreFinalise"
 
 inherit deploy
 
