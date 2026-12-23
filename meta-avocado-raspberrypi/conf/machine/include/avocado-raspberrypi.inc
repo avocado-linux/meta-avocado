@@ -26,4 +26,14 @@ AVOCADO_SECURITY_CAPABILITIES = "encrypted-var"
 # no GPT PARTLABEL.
 AVOCADO_VAR_PART_DEV = "/dev/mmcblk0p3"
 
+# pstore: the Raspberry Pi kernel's ramoops overlay reserves 64 KiB at
+# 0x0b000000 for the ramoops backend (four 16 KiB panic records). rpi-config
+# loads it from config.txt. bcm2711 and bcm2712 boards take the -pi4 variant
+# (two-cell addresses); the Zero 2 W takes the base one. The firmware applies
+# it to the device tree that U-Boot passes on unchanged, and U-Boot loads
+# nothing at that address.
+AVOCADO_RPI_RAMOOPS_OVERLAY ?= "ramoops-pi4"
+AVOCADO_RPI_RAMOOPS_OVERLAY:raspberrypi0-2w-64 = "ramoops"
+RPI_KERNEL_DEVICETREE_OVERLAYS:append = " overlays/${AVOCADO_RPI_RAMOOPS_OVERLAY}.dtbo"
+
 DEPENDS:append:pn-mesa = " libxshmfence"

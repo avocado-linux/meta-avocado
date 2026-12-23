@@ -54,6 +54,37 @@ avocado_boot_init=\
 load_image=load ${devtype} ${devnum}:${bootpart} ${image_addr} ${kernel_file}
 load_initramfs=load ${devtype} ${devnum}:${bootpart} ${ramdisk_addr} ${initramfs_file}
 
+# pstore: add a ramoops region to the DTB QEMU generated, which has none.
+# 1 MiB at 0x40200000 sits between that DTB (base of RAM, a few KiB, grown by
+# the resize below) and the kernel Image at image_addr. U-Boot loads nothing
+# there, and the reserved-memory node keeps Linux from using it as RAM. QEMU
+# does not clear RAM on a guest reset, so the record of a panic survives the
+# reboot that CONFIG_PANIC_TIMEOUT starts.
+# The DTB can already hold /reserved-memory (OP-TEE adds one); the node is
+# created only when it is missing. Every step is allowed to fail: without the
+# region the kernel only has no pstore backend, and the final echo keeps the
+# boot going.
+avocado_pstore=\
+  fdt addr ${fdt_addr};\
+  fdt resize 0x1000;\
+  if fdt list /reserved-memory; then\
+    echo "pstore: using the existing /reserved-memory";\
+  else\
+    fdt mknode / reserved-memory;\
+    fdt set /reserved-memory "#address-cells" <2>;\
+    fdt set /reserved-memory "#size-cells" <2>;\
+    fdt set /reserved-memory ranges;\
+  fi;\
+  if fdt mknode /reserved-memory ramoops@40200000; then\
+    fdt set /reserved-memory/ramoops@40200000 compatible "ramoops";\
+    fdt set /reserved-memory/ramoops@40200000 reg <0x0 0x40200000 0x0 0x100000>;\
+    fdt set /reserved-memory/ramoops@40200000 record-size <0x20000>;\
+    fdt set /reserved-memory/ramoops@40200000 console-size <0x0>;\
+    echo "pstore: ramoops at 0x40200000";\
+  else\
+    echo "pstore: no ramoops region";\
+  fi;
+
 avocado_boot=booti ${image_addr} ${ramdisk_addr}:${filesize} ${fdt_addr};
 
-bootcmd=run avocado_boot_init load_image load_initramfs avocado_boot
+bootcmd=run avocado_boot_init load_image avocado_pstore load_initramfs avocado_boot

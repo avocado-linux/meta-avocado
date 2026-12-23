@@ -14,6 +14,7 @@ SRC_URI:append:arm64-uefi = " \
     file://avocado-core.cfg \
     file://avocado-extra.cfg \
     file://arm64-uefi.cfg \
+    file://pstore.cfg \
     file://0001-cpufreq-CPPC-enable-CPPC-when-a-policy-starts.patch \
 "
 

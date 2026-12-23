@@ -9,6 +9,7 @@ SRC_URI:append:rk3588 = " \
     file://avocado-core.cfg \
     file://avocado-extra.cfg \
     file://avocado-rk3588.cfg \
+    file://pstore.cfg \
 "
 
 # meta-rockchip's linux-rockchip.inc lists one COMPATIBLE_MACHINE per board
@@ -20,6 +21,7 @@ COMPATIBLE_MACHINE:nanopi-r5s = "nanopi-r5s"
 SRC_URI:append:rk3568 = " \
     file://avocado-core.cfg \
     file://avocado-extra.cfg \
+    file://pstore.cfg \
 "
 
 # Boilerplate per distro/docs/adding-a-machine-target.md §10:

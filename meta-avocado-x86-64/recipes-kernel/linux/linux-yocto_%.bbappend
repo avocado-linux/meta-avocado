@@ -21,6 +21,7 @@ SRC_URI:append:avocado-x86-64 = " \
     file://intel-platform.cfg \
     file://intel-xe.cfg \
     file://x86-containers.cfg \
+    file://pstore.cfg \
 "
 
 # avocado-core.cfg, avocado-extra.cfg and tpm.cfg are this layer's own, found
@@ -34,6 +35,7 @@ SRC_URI:append:avocado-amd-x86-64 = " \
     file://avocado-extra.cfg \
     file://tpm.cfg \
     file://x86-64-platform.cfg \
+    file://pstore.cfg \
 "
 # AMD uses yocto-kernel-cache's own amd-x86-64 BSP instead of a bare
 # x86_64_defconfig. With KBUILD_DEFCONFIG set, kernel-yocto merges every

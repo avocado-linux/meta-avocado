@@ -24,6 +24,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI:append = " \
   file://avocado-core.cfg \
   file://avocado-extra.cfg \
+  file://pstore.cfg \
 "
 
 # Debug-info kernel for the kernel CVE filter, on the switch
