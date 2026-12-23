@@ -21,6 +21,7 @@ COMPATIBLE_MACHINE:nanopi-r5s = "nanopi-r5s"
 SRC_URI:append:rk3568 = " \
     file://avocado-core.cfg \
     file://avocado-extra.cfg \
+    file://pstore.cfg \
 "
 
 # Boilerplate per distro/docs/adding-a-machine-target.md §10:
