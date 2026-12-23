@@ -28,6 +28,8 @@ SDK_TOOLCHAIN_DEPENDS = " \
   ${@bb.utils.contains('DISTRO_FEATURES', 'virtualization', 'nativesdk-docker', '', d)} \
   nativesdk-dtc \
   nativesdk-elfutils \
+  nativesdk-elixir \
+  nativesdk-erlang \
   nativesdk-file \
   nativesdk-findutils \
   nativesdk-fwup \
@@ -66,6 +68,7 @@ SDK_TOOLCHAIN_DEPENDS = " \
   nativesdk-python3-pyyaml \
   nativesdk-qemu \
   nativesdk-qemu-helper \
+  nativesdk-rebar3 \
   nativesdk-sed \
   nativesdk-socat \
   nativesdk-strace \
