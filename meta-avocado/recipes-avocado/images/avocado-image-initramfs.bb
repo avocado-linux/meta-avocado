@@ -51,3 +51,18 @@ create_dirs() {
 
 IMAGE_PREPROCESS_COMMAND += "create_dirs;"
 ROOTFS_POSTPROCESS_COMMAND += "cleanup_root_files;"
+
+# The coredump distro feature gives the systemd package the sysctl.d file that
+# points kernel.core_pattern at systemd-coredump. In the initrd that would keep
+# cores in RAM, with no /var and no avocado-coredump-conf limits, and the
+# elfutils libraries that systemd recommends for the stack trace would grow the
+# initramfs. This image drops both, so the initrd keeps the core_pattern that PID 1
+# sets at boot (|/bin/false). The root filesystem applies its own sysctl.d after
+# switch-root. A package added to the initramfs that needs libdw or libelf
+# fails do_rootfs; remove them from BAD_RECOMMENDATIONS for that build.
+BAD_RECOMMENDATIONS:append = " libdw libelf"
+
+remove_coredump_sysctl () {
+    rm -f ${IMAGE_ROOTFS}${exec_prefix}/lib/sysctl.d/50-coredump.conf
+}
+ROOTFS_POSTPROCESS_COMMAND += "remove_coredump_sysctl;"

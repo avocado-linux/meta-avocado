@@ -15,7 +15,7 @@ VIRTUAL-RUNTIME_dev_manager ?= "udev"
 # into its dep set; on Tegra, the latter contains a long list of UNVERSIONED
 # `kernel-module-*` names (`kernel-module-pcie-tegra194`,
 # `kernel-module-tegra-xudc`, `kernel-module-pwm-fan`, ...) that dnf NVR-
-# tiebreaks across kernels in a multi-kernel feed — pulling 5.15 L4T modules
+# tiebreaks across kernels in a multi-kernel feed, pulling 5.15 L4T modules
 # into a 6.6 yocto-standard rootfs and dragging the off-kernel
 # `kernel-${other_kver}` base in with them. The userspace bits we'd otherwise
 # pick up from core-boot (init/dev/login/update-alternatives managers,
@@ -31,7 +31,7 @@ VIRTUAL-RUNTIME_dev_manager ?= "udev"
 #     for OOT modules emitted by nvidia-kernel-oot.
 #
 # We also drop ${MACHINE_ESSENTIAL_EXTRA_RDEPENDS} from RDEPENDS for the same
-# multi-kernel safety reason — on Tegra it carries `nvidia-kernel-oot-base`
+# multi-kernel safety reason: on Tegra it carries `nvidia-kernel-oot-base`
 # (which only the alt mc 5.15 builds) and unqualified `kernel`/`kernel-image`
 # providers. `tegra-firmware`, the one usable item it contributes, comes via
 # packagegroup-avocado-tegra-rootfs (whose RDEPENDS pulls
@@ -40,7 +40,7 @@ VIRTUAL-RUNTIME_dev_manager ?= "udev"
 # NOTE: Intentionally NO unqualified `packagegroup-avocado-rootfs-modules`
 # RDEPENDS here. In a multi-kernel feed, several kernels each Provide that
 # unqualified virtual (via avocado-kernel-modules-packagegroup.inc) and dnf
-# NVR-tiebreaks across them — non-deterministically pulling in a kernel
+# NVR-tiebreaks across them, non-deterministically pulling in a kernel
 # generation other than the one targeted for this rootfs. The fully-qualified
 # packagegroup-avocado-rootfs-modules-${KERNEL_VERSION} is the only safe
 # reference. avocado-cli auto-appends it from the lockfile pin at install
@@ -48,8 +48,8 @@ VIRTUAL-RUNTIME_dev_manager ?= "udev"
 # the right modules without any indirection here.
 #
 # Yocto image builds (avocado-image-rootfs.bb) need the version-qualified
-# packagegroup added explicitly via IMAGE_INSTALL or ROOTFS_IMAGE_EXTRA_INSTALL
-# — they no longer get it implicitly via this packagegroup. Without that
+# packagegroup added explicitly via IMAGE_INSTALL or ROOTFS_IMAGE_EXTRA_INSTALL.
+# They no longer get it implicitly via this packagegroup. Without that
 # explicit add, the image will boot but ship without rootfs modules.
 
 RDEPENDS:${PN} = " \
@@ -61,6 +61,7 @@ RDEPENDS:${PN} = " \
   avocado-users \
   btrfs-tools \
   ${@bb.utils.contains('DISTRO_FEATURES','zram','systemd-zram-generator','',d)} \
+  ${@bb.utils.contains('DISTRO_FEATURES','coredump','avocado-coredump-conf','',d)} \
   ${VIRTUAL-RUNTIME_base-utils} \
   ${VIRTUAL-RUNTIME_init_manager} \
   ${VIRTUAL-RUNTIME_dev_manager} \
