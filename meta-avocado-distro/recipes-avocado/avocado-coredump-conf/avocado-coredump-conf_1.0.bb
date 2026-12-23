@@ -1,0 +1,66 @@
+SUMMARY = "Avocado OS limits for systemd-coredump"
+DESCRIPTION = "A drop-in for systemd-coredump that keeps core files in \
+               /var/lib/systemd/coredump, compressed, and limits their size and the \
+               space they use on /var. The journal entry of each crash keeps the \
+               COREDUMP_* fields and the stack trace."
+HOMEPAGE = "https://github.com/avocado-linux/meta-avocado"
+SECTION = "base"
+LICENSE = "Apache-2.0"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7cacdbeed46a0096b10"
+
+SRC_URI = "file://coredump.conf"
+S = "${UNPACKDIR}"
+
+inherit allarch
+
+# Where systemd-coredump keeps the core: external (a file in
+# /var/lib/systemd/coredump), journal (in the journal entry) or none (no core
+# is kept). The journal entry has the COREDUMP_* fields and the stack trace
+# with every value.
+AVOCADO_COREDUMP_STORAGE ?= "external"
+# Compress the core file (zstd).
+AVOCADO_COREDUMP_COMPRESS ?= "yes"
+# systemd-coredump makes the stack trace only from a core of this size or
+# less. It reads a core up to the larger of this value and
+# AVOCADO_COREDUMP_EXTERNAL_SIZE_MAX and cuts a larger core at that size. It
+# writes the core to /var before it compresses it, so that size is also the
+# most temporary space that one crash uses there.
+AVOCADO_COREDUMP_PROCESS_SIZE_MAX ?= "256M"
+# The largest core file to keep, after compression. A larger file is removed,
+# and the journal entry stays.
+AVOCADO_COREDUMP_EXTERNAL_SIZE_MAX ?= "256M"
+# Remove the oldest core files when all core files use more than this.
+AVOCADO_COREDUMP_MAX_USE ?= "256M"
+# Remove the oldest core files when /var has less than this free.
+AVOCADO_COREDUMP_KEEP_FREE ?= "512M"
+
+RDEPENDS:${PN} = "systemd"
+
+do_install() {
+    case "${AVOCADO_COREDUMP_STORAGE}" in
+    none | external | journal) ;;
+    *) bbfatal "AVOCADO_COREDUMP_STORAGE must be none, external or journal, got '${AVOCADO_COREDUMP_STORAGE}'" ;;
+    esac
+    case "${AVOCADO_COREDUMP_COMPRESS}" in
+    yes | no) ;;
+    *) bbfatal "AVOCADO_COREDUMP_COMPRESS must be yes or no, got '${AVOCADO_COREDUMP_COMPRESS}'" ;;
+    esac
+    for v in "${AVOCADO_COREDUMP_PROCESS_SIZE_MAX}" "${AVOCADO_COREDUMP_EXTERNAL_SIZE_MAX}" \
+             "${AVOCADO_COREDUMP_MAX_USE}" "${AVOCADO_COREDUMP_KEEP_FREE}"; do
+        if ! echo "$v" | grep -Eq '^[0-9]+[KMGT]?$'; then
+            bbfatal "The AVOCADO_COREDUMP_* sizes must be a number of bytes with an optional K, M, G or T suffix, got '$v'"
+        fi
+    done
+
+    install -D -m 0644 ${UNPACKDIR}/coredump.conf \
+        ${D}${systemd_unitdir}/coredump.conf.d/00-avocado.conf
+    sed -i -e "s|@STORAGE@|${AVOCADO_COREDUMP_STORAGE}|" \
+        -e "s|@COMPRESS@|${AVOCADO_COREDUMP_COMPRESS}|" \
+        -e "s|@PROCESS_SIZE_MAX@|${AVOCADO_COREDUMP_PROCESS_SIZE_MAX}|" \
+        -e "s|@EXTERNAL_SIZE_MAX@|${AVOCADO_COREDUMP_EXTERNAL_SIZE_MAX}|" \
+        -e "s|@MAX_USE@|${AVOCADO_COREDUMP_MAX_USE}|" \
+        -e "s|@KEEP_FREE@|${AVOCADO_COREDUMP_KEEP_FREE}|" \
+        ${D}${systemd_unitdir}/coredump.conf.d/00-avocado.conf
+}
+
+FILES:${PN} = "${systemd_unitdir}/coredump.conf.d/00-avocado.conf"
