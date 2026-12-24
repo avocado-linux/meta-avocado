@@ -37,7 +37,7 @@ While systemd-coredump handles a crash, it also uses temporary space on `/var`:
 
 One crash can use up to 256M plus the compressed size for a short time. `MaxUse=` does not count these temporary files. `KeepFree=` does not reserve space. It only controls which old core files are removed. systemd-coredump does not check the free space on `/var` before it writes (it does this only on a tmpfs). A crash on a nearly full `/var` can fill it for a short time. Other services that write to `/var` then get `ENOSPC`.
 
-Each crash uses its own temporary space. `systemd-coredump.socket` accepts 16 connections at the same time (`MaxConnections=16`), and the kernel starts up to 16 helpers at the same time (`kernel.core_pipe_limit=16`). With the defaults, 16 crashes at the same time can use 16 times 256M plus the compressed files for a short time. To set a lower limit, see [Limit crashes at the same time](#limit-crashes-at-the-same-time).
+Each crash uses its own temporary space. `systemd-coredump.socket` sets `MaxConnections=16` and `MaxConnectionsPerSource=8`. For a unix socket, systemd counts the per-source limit per peer UID, and the kernel starts every helper as root, so all crashes have the same source. The socket accepts 8 crashes at the same time and refuses the ninth. With the defaults, 8 crashes at the same time can use 8 times 256M plus the compressed files for a short time. To set a lower limit, see [Limit crashes at the same time](#limit-crashes-at-the-same-time).
 
 ## Change the limits in a project
 
@@ -67,7 +67,7 @@ If a crash loop of several services must not fill `/var`, set a lower `MaxConnec
 MaxConnections=2
 ```
 
-The peak temporary space is then `MaxConnections=` times 256M plus the compressed files. systemd closes a connection above the limit. That crash then has no core file and no coredump journal entry, only a short "terminated abnormally" line in the journal. Reboot the device after you deploy the extension.
+The peak temporary space is then `MaxConnections=` times 256M plus the compressed files. A value above 8 has no effect alone, because `MaxConnectionsPerSource=8` still applies. systemd closes a connection above the limit. That crash then has no core file and no coredump journal entry, only a short "terminated abnormally" line in the journal. Reboot the device after you deploy the extension.
 
 ## Turn it off in a project
 
