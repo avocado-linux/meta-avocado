@@ -22,8 +22,9 @@ AVOCADO_COREDUMP_COMPRESS ?= "yes"
 # systemd-coredump makes the stack trace only from a core of this size or
 # less. It reads a core up to the larger of this value and
 # AVOCADO_COREDUMP_EXTERNAL_SIZE_MAX and cuts a larger core at that size. It
-# writes the core to /var before it compresses it, so that size is also the
-# most temporary space that one crash uses there.
+# writes the uncompressed core to a temporary file on /var and keeps it next
+# to the compressed file until it has made the stack trace. One crash can use
+# up to that size plus the compressed size on /var for a short time.
 AVOCADO_COREDUMP_PROCESS_SIZE_MAX ?= "256M"
 # The largest core file to keep, after compression. A larger file is removed,
 # and the journal entry stays.

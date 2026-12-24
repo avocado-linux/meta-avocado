@@ -76,7 +76,7 @@ With `Storage=none` and `ProcessSizeMax=0`, systemd-coredump writes nothing to `
 kernel.core_pattern=|/bin/false
 ```
 
-A file in `/etc/sysctl.d` replaces the file with the same name in `/usr/lib/sysctl.d` (`sysctl.d(5)`). The kernel then gives cores to `/bin/false`: there is no core and no coredump journal entry. `kernel.core_pipe_limit` and `fs.suid_dumpable` go back to the kernel defaults, because the replaced file also set them.
+A file in `/etc/sysctl.d` replaces the file with the same name in `/usr/lib/sysctl.d` (`sysctl.d(5)`). The kernel then gives cores to `/bin/false`: there is no core and no coredump journal entry. The replaced file also set `kernel.core_pipe_limit=16` and `fs.suid_dumpable=2`. systemd-sysctl writes only the keys in its files and does not reset the others. After a reboot both keep the kernel defaults (0), as before. After a merge without a reboot they keep 16 and 2 until the next reboot. With `|/bin/false` no core is written, so these values have no effect. To set them at once, add `kernel.core_pipe_limit=0` and `fs.suid_dumpable=0` to the file.
 
 When this applies:
 
@@ -90,4 +90,4 @@ When this applies:
 DISTRO_FEATURES:remove = "coredump"
 ```
 
-systemd is then built without systemd-coredump, and `core_pattern` stays `|/bin/false`.
+systemd is then built without systemd-coredump, and `core_pattern` stays `|/bin/false`. The systemd recipe also turns on `coredump` when `minidebuginfo` is in `DISTRO_FEATURES`, so remove that feature too if you set it. With `minidebuginfo` alone, the image still gets systemd-coredump and the limits of `avocado-coredump-conf`.
