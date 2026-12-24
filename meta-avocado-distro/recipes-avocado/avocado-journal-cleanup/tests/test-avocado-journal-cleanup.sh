@@ -227,6 +227,31 @@ out=$(run)
 [ "$(left)" = 4 ] && ok "a 1500 KiB remote directory does not remove boots" || bad "left $(left): $out"
 echo "$out" | grep -q "SystemMaxUse" && bad "wrong message: $out" || ok "no message about the current boot"
 
+echo "a removal that fails"
+# An rm stub that fails for one directory, as a read-only or damaged file
+# would. The directory stays on disk, so it must be counted and the size rule
+# must try it again.
+setup
+cat >"$work/bin/rm" <<S
+#!/bin/sh
+case "\$*" in
+  *"\$RM_FAIL"*) exit 1 ;;
+esac
+exec /bin/rm "\$@"
+S
+chmod +x "$work/bin/rm"
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+current 7
+out=$(RM_FAIL=$(id 1) run)
+has 1 && ! has 2 && has 3 && ok "the failed directory stays, the next oldest is removed" || bad "left $(ls "$r/var/log/journal"): $out"
+echo "$out" | grep -q "kept 6 boot directories, removed 1" && ok "the summary counts the failed directory as kept" || bad "summary: $out"
+echo "MAX_USE_MIB=1" >"$r/usr/lib/avocado/journal-cleanup.conf"
+for n in 1 3 4 5 6 7; do dd if=/dev/zero of="$r/var/log/journal/$(id "$n")/system.journal" bs=1024 count=300 2>/dev/null; done
+out=$(RM_FAIL=$(id 1) run)
+[ "$(echo "$out" | grep -c "could not remove .*$(id 1)")" = 1 ] && ok "the size rule tries the failed directory again" || bad "no retry: $out"
+has 1 && has 7 && has 6 && ! has 5 && ok "then it removes the next oldest until the limit holds" || bad "left $(ls "$r/var/log/journal"): $out"
+rm -f "$work/bin/rm"
+
 echo "no journal directory"
 setup
 rm -rf "$r/var/log/journal"
