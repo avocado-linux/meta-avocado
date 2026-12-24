@@ -1,8 +1,10 @@
 SUMMARY = "Avocado OS limits for systemd-coredump"
 DESCRIPTION = "A drop-in for systemd-coredump that keeps core files in \
                /var/lib/systemd/coredump, compressed, and limits their size and the \
-               space they use on /var. The journal entry of each crash keeps the \
-               COREDUMP_* fields and the stack trace."
+               space they use on /var. It pulls in the sysctl.d file that gives \
+               cores to systemd-coredump and the elfutils libraries for the stack \
+               trace. The journal entry of each crash keeps the COREDUMP_* fields \
+               and the stack trace."
 HOMEPAGE = "https://github.com/avocado-linux/meta-avocado"
 SECTION = "base"
 LICENSE = "Apache-2.0"
@@ -39,7 +41,13 @@ AVOCADO_COREDUMP_MAX_USE ?= "256M"
 # file of the newest crash is not removed at that crash.
 AVOCADO_COREDUMP_KEEP_FREE ?= "512M"
 
-RDEPENDS:${PN} = "systemd"
+# systemd-coredump-sysctl has sysctl.d/50-coredump.conf, which sets
+# kernel.core_pattern to systemd-coredump. Only this package pulls it in, and
+# only the root filesystem installs this package, so the initramfs keeps the
+# |/bin/false pattern that PID 1 sets at boot. systemd-coredump loads libdw and
+# libelf at run time to make the stack trace.
+RDEPENDS:${PN} = "systemd systemd-coredump-sysctl"
+RRECOMMENDS:${PN} = "libdw libelf"
 
 do_install() {
     case "${AVOCADO_COREDUMP_STORAGE}" in
