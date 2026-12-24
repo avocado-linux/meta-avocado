@@ -199,7 +199,32 @@ current 7
 mkdir -p "$r/var"
 : >"$r/var/lib"
 out=$(run)
-[ "$(left)" = 7 ] && echo "$out" | grep -q "cannot write" && ok "nothing is removed and a message says why" || bad "left $(left): $out"
+[ "$(left)" = 7 ] && echo "$out" | grep -q "cannot read or write" && ok "nothing is removed and a message says why" || bad "left $(left): $out"
+
+echo "boot-order file cannot be read"
+# A grep stub that prints the first boot of the file and then fails, as a read
+# error part way through the file would.
+setup
+for n in 2 3 4 5 6; do
+  boot "$n" 4
+  current "$n"
+  run >/dev/null
+done
+boot 7 4
+current 7
+cp "$r/var/lib/avocado-journal-cleanup/boot-order" "$work/boot-order.before"
+cat >"$work/bin/grep" <<S
+#!/bin/sh
+case "\$*" in
+  *boot-order*) $(command -v grep) "\$@" | head -n 1; exit 2 ;;
+esac
+exec $(command -v grep) "\$@"
+S
+chmod +x "$work/bin/grep"
+out=$(run)
+[ "$(left)" = 6 ] && echo "$out" | grep -q "cannot read" && ok "nothing is removed and a message says why" || bad "left $(left): $out"
+cmp -s "$work/boot-order.before" "$r/var/lib/avocado-journal-cleanup/boot-order" && ok "the boot-order file is not changed" || bad "boot-order: $(cat "$r/var/lib/avocado-journal-cleanup/boot-order")"
+rm -f "$work/bin/grep"
 
 echo "values out of range"
 setup
