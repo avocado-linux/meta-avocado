@@ -1,0 +1,31 @@
+From: Avocado <info@avocadolinux.org>
+Subject: [PATCH] in_prometheus_textfile: an empty glob is not an error
+
+When the path glob matches no file, read_glob() returned NULL, and the
+input logged "glob: [...] no match" (warn) and "error reading glob
+pattern" (error) at every scrape. An empty textfile directory is a normal
+state. Return an empty list, so the caller logs "no files found" at debug
+level and goes on.
+
+Backport of the GLOB_NOMATCH hunk of upstream commit 9c61e93278
+("in_prometheus_textfile: append each scrape as one metrics payload"),
+in Fluent Bit 5.2.0 and later. Not in the 5.0.x releases (v5.0.11 still
+has the old code).
+
+Signed-off-by: nicksinas <nicksinas@gmail.com>
+
+Upstream-Status: Backport [https://github.com/fluent/fluent-bit/commit/9c61e93278]
+
+--- a/plugins/in_prometheus_textfile/prometheus_textfile.c
++++ b/plugins/in_prometheus_textfile/prometheus_textfile.c
+@@ -57,8 +57,8 @@ static struct cfl_array *read_glob(const char *path)
+             flb_warn("[%s] glob: [%s] no space", __FUNCTION__, path);
+             break;
+         case GLOB_NOMATCH:
+-            flb_warn("[%s] glob: [%s] no match", __FUNCTION__, path);
+-            break;
++            globfree(&glb);
++            return cfl_array_create(1);
+         case GLOB_ABORTED:
+             flb_warn("[%s] glob: [%s] aborted", __FUNCTION__, path);
+             break;
