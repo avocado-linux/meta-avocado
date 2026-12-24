@@ -120,19 +120,27 @@ size_kib() {
   du -sk "$1" 2>/dev/null | cut -f1
 }
 
+# Print the boots in the boot-order file. Fails when the file exists and
+# cannot be read. grep exits 1 when no line matches, and 2 on an error.
+read_order() {
+  [ -f "$order" ] || return 0
+  grep -E '^[0-9a-f]{32}$' "$order"
+  [ $? -le 1 ]
+}
+
 # Add the boots in $1 to the end of the boot-order file, and drop the lines of
 # directories that no longer exist. Prints the boots in the file, oldest first.
+# Fails, and does not change the file, when it cannot be read or written.
 record_order() {
   mkdir -p "$statedir" 2>/dev/null || return 1
+  old=$(read_order) || return 1
   {
-    if [ -f "$order" ]; then
-      grep -E '^[0-9a-f]{32}$' "$order" | while IFS= read -r d; do
-        case " $1 " in
-          *" $d "*) continue ;;
-        esac
-        [ -d "$jdir/$d" ] && echo "$d"
-      done
-    fi
+    for d in $old; do
+      case " $1 " in
+        *" $d "*) continue ;;
+      esac
+      [ -d "$jdir/$d" ] && echo "$d"
+    done
     for d in $1; do
       echo "$d"
     done
@@ -174,7 +182,7 @@ if [ -z "$this_boot" ]; then
 fi
 
 if ! listed=$(record_order "$this_boot"); then
-  log "cannot write $order, nothing removed"
+  log "cannot read or write $order, nothing removed"
   exit 0
 fi
 listed=$(printf '%s\n' "$listed" | tr '\n' ' ')
@@ -241,13 +249,14 @@ if [ "$max_use_mib" -gt 0 ]; then
   fi
 fi
 
-# Drop the boots removed by this run from the boot-order file.
-if [ "$removed" -gt 0 ]; then
-  while IFS= read -r d; do
+# Drop the boots removed by this run from the boot-order file. When the file
+# cannot be read, it stays as it is, and the next run drops them.
+if [ "$removed" -gt 0 ] && old=$(read_order); then
+  for d in $old; do
     if [ -d "$jdir/$d" ]; then
       echo "$d"
     fi
-  done <"$order" >"$order.new" && mv -f "$order.new" "$order"
+  done >"$order.new" && mv -f "$order.new" "$order"
 fi
 
 log "kept $kept boot directories, removed $removed, the boot directories use $used KiB"
