@@ -28,6 +28,12 @@ python avocado_os_release_machine_arch () {
 addhandler avocado_os_release_machine_arch
 avocado_os_release_machine_arch[eventmask] = "bb.event.RecipePreFinalise"
 
+# The PR service numbers releases per PACKAGE_ARCH, so the first
+# machine-arch build would be r0.0, below the noarch r0.N already in the
+# feeds (r0.85 on 2026/edge). dnf would then keep picking the noarch package,
+# which has no AVOCADO_TARGET. r1 sorts above every r0.N.
+PR = "r1"
+
 inherit deploy
 
 do_deploy() {
