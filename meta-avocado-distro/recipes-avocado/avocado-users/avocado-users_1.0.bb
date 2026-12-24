@@ -15,7 +15,7 @@ SRC_URI = " \
   file://gshadow \
 "
 
-# Only file:// fetches — wrynose no longer auto-creates ${S}, so set
+# Only file:// fetches: wrynose no longer auto-creates ${S}, so set
 # it explicitly to UNPACKDIR (where bitbake places file:// files).
 S = "${UNPACKDIR}"
 
@@ -55,7 +55,14 @@ S = "${UNPACKDIR}"
 # ships its own sysusers.d file for rpc, and the sysusers-before-tmpfiles ordering above is
 # what that case needs.
 #
-# devtool-debt: sshd, tss, debug, adm and wheel are hand-copied here rather than the clobber being fixed.
+# The systemd-coredump account is the same case as sshd. systemd declares
+# USERADD_PARAM "--system -d / -M --shell /sbin/nologin systemd-coredump" when its
+# coredump PACKAGECONFIG is on (the coredump distro feature). systemd-coredump changes
+# to this user before it reads a core file to make the stack trace. Without the account
+# it logs "Cannot resolve systemd-coredump user" and reads the core as root. The ids are
+# 987, which no other entry here uses.
+#
+# devtool-debt: sshd, tss, debug, adm, wheel and systemd-coredump are hand-copied here rather than the clobber being fixed.
 # Ceiling: exactly the packages whose users someone has noticed and transcribed.
 # Upgrade trigger: a third package needs a useradd-created system account, or
 # any account here drifts from the USERADD_PARAM it mirrors. The second one, tss,

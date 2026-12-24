@@ -7,6 +7,19 @@ SRC_URI:append = " file://wait-online-any.conf"
 # so a TPM2-sealed /var keyslot enrols and then never opens.
 SRC_URI:append = " file://0001-tpm2-util-guess-PCR-banks-when-the-firmware-reports-none.patch"
 
+# coredump: sysctl.d/50-coredump.conf sets kernel.core_pattern to
+# systemd-coredump. It goes in its own package, and only avocado-coredump-conf
+# pulls that package in. The root filesystem installs avocado-coredump-conf.
+# The initramfs (avocado-pkg-initramfs and avocado-image-initramfs) does not,
+# so the initrd keeps the |/bin/false pattern that PID 1 sets at boot. The
+# elfutils PACKAGECONFIG makes systemd recommend libelf and libdw.
+# avocado-coredump-conf recommends them instead, so the initramfs does not get
+# them. ALLOW_EMPTY keeps the package in the feed when coredump is off.
+PACKAGE_BEFORE_PN += "${PN}-coredump-sysctl"
+FILES:${PN}-coredump-sysctl = "${exec_prefix}/lib/sysctl.d/50-coredump.conf"
+ALLOW_EMPTY:${PN}-coredump-sysctl = "1"
+RRECOMMENDS:${PN}:remove = "libelf libdw"
+
 do_install:append () {
     install -m 0644 ${UNPACKDIR}/zram-generator.conf ${D}${sysconfdir}/systemd/
 
@@ -66,4 +79,12 @@ do_install:append () {
     # networkd cannot build a DHCPv6 DUID). /etc cannot persist the ID here,
     # so there is nothing for the unit to commit.
     ln -sf /dev/null ${D}${sysconfdir}/systemd/system/systemd-machine-id-commit.service
+
+    # ${PN}-coredump-sysctl gets 50-coredump.conf by its path. Stop the build
+    # if a systemd update moves the file, so that the root filesystem does not
+    # lose the core_pattern without notice.
+    if ${@bb.utils.contains('PACKAGECONFIG', 'coredump', 'true', 'false', d)} && \
+       [ ! -f ${D}${exec_prefix}/lib/sysctl.d/50-coredump.conf ]; then
+        bbfatal "coredump is on, but ${exec_prefix}/lib/sysctl.d/50-coredump.conf is not installed. Update FILES:${PN}-coredump-sysctl."
+    fi
 }
