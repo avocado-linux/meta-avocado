@@ -15,9 +15,10 @@ SRC_URI = "file://coredump.conf"
 inherit allarch
 
 # Where systemd-coredump keeps the core: external (a file in
-# /var/lib/systemd/coredump), journal (in the journal entry) or none (no core
-# is kept). The journal entry has the COREDUMP_* fields and the stack trace
-# with every value.
+# /var/lib/systemd/coredump) or none (no core is kept). The journal entry has
+# the COREDUMP_* fields and the stack trace with both values. journal is not
+# accepted: with it, the read limit is JournalSizeMax (767M by default), which
+# these variables do not set.
 AVOCADO_COREDUMP_STORAGE ?= "external"
 # Compress the core file (zstd).
 AVOCADO_COREDUMP_COMPRESS ?= "yes"
@@ -51,8 +52,8 @@ RRECOMMENDS:${PN} = "libdw libelf"
 
 do_install() {
     case "${AVOCADO_COREDUMP_STORAGE}" in
-    none | external | journal) ;;
-    *) bbfatal "AVOCADO_COREDUMP_STORAGE must be none, external or journal, got '${AVOCADO_COREDUMP_STORAGE}'" ;;
+    none | external) ;;
+    *) bbfatal "AVOCADO_COREDUMP_STORAGE must be none or external, got '${AVOCADO_COREDUMP_STORAGE}'" ;;
     esac
     case "${AVOCADO_COREDUMP_COMPRESS}" in
     yes | no) ;;
