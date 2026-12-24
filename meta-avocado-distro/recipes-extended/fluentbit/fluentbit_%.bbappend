@@ -1,5 +1,11 @@
 CVE_PRODUCT = "treasuredata:fluent_bit fluent:fluent_bit"
 
+# prometheus_textfile logs a warning and an error at every scrape when its
+# path glob matches no file. The patch is upstream from Fluent Bit 5.2.0 on.
+# Drop it when the recipe moves to 5.2.0 or later.
+FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
+SRC_URI:append = " file://0005-in_prometheus_textfile-an-empty-glob-is-not-an-error.patch"
+
 # The journald input plugin backs the persistent /var/log/journal rolling
 # window, so it has to be present in every build that ships fluentbit, not
 # present by luck. Upstream leaves FLB_IN_SYSTEMD unset and lets cmake auto-
