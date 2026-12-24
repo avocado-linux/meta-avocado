@@ -152,7 +152,12 @@ local_conf_header:
     PREFERRED_VERSION_openjdk-17-jdk-native ?= "17.0.12+7"
 
   meta-avocado: |
-    USER_CLASSES:append = "${@ ' rm_work' if os.environ.get('AVOCADO_RM_WORK', '1') == '1' else ''} buildhistory buildstats buildstats-summary"
+    # No buildhistory: its version-going-backwards QA check compares each package
+    # against BUILDHISTORY_DIR, which persists across branch switches in the same
+    # build directory. A local build's version ends in the layer's commit hash, so
+    # switching to another commit can sort lower and fail do_packagedata_setscene
+    # until buildhistory is wiped by hand.
+    USER_CLASSES:append = "${@ ' rm_work' if os.environ.get('AVOCADO_RM_WORK', '1') == '1' else ''} buildstats buildstats-summary"
 
     LICENSE_FLAGS_ACCEPTED:append = " commercial commercial_% synaptics-killswitch"
 
