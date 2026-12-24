@@ -182,24 +182,107 @@ run >/dev/null
 has 8 && has 9 && ! has 4 && ok "a modification time in the past does not make a recent boot old" || bad "kept $(ls "$r/var/log/journal")"
 
 echo "boots from before the boot-order file"
+# The first run after an update has no boot-order file. It sorts the
+# directories on disk by modification time and puts this boot last.
 setup
 for n in 1 2 3 4 5 6; do boot "$n" 4; done
-current 6
-run >/dev/null
 boot 7 4
 touch -t 202001010000 "$r/var/log/journal/$(id 7)"
 current 7
 run >/dev/null
-has 7 && has 6 && has 5 && has 4 && has 3 && ! has 2 && ok "unlisted directories are older than listed boots, by modification time" || bad "kept $(ls "$r/var/log/journal")"
+has 7 && has 6 && has 5 && has 4 && has 3 && ! has 2 && ok "unlisted directories are sorted by modification time, this boot is newest" || bad "kept $(ls "$r/var/log/journal")"
+[ "$(tr '\n' ' ' <"$r/var/lib/avocado-journal-cleanup/boot-order")" = "$(id 3) $(id 4) $(id 5) $(id 6) $(id 7) " ] && ok "the boot-order file lists every boot on disk, oldest first" || bad "boot-order: $(cat "$r/var/lib/avocado-journal-cleanup/boot-order")"
+
+echo "a boot that does not run the service"
+# journald creates the directory at the flush, but a boot gets into the
+# boot-order file only when the service runs. A boot that is reset in between
+# leaves a directory that is not in the file. It is newer than every listed
+# boot, so the next run adds it to the file before this boot.
+keep10() { printf 'KEEP_BOOTS=10\nMAX_USE_MIB=256\n' >"$r/usr/lib/avocado/journal-cleanup.conf"; }
+setup
+keep10
+for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  boot "$n" 4
+  [ "$n" = 11 ] && continue
+  current "$n"
+  run >/dev/null
+done
+has 11 && ok "boot 11 did not run the service: its directory is kept" || bad "kept $(ls "$r/var/log/journal")"
+[ "$(left)" = 10 ] && ! has 1 && ! has 2 && has 3 && has 12 && ok "the 2 oldest boots are removed instead" || bad "kept $(ls "$r/var/log/journal")"
+[ "$(tail -n 2 "$r/var/lib/avocado-journal-cleanup/boot-order" | tr '\n' ' ')" = "$(id 11) $(id 12) " ] && ok "boot 11 is in the boot-order file before boot 12" || bad "boot-order: $(cat "$r/var/lib/avocado-journal-cleanup/boot-order")"
+
+setup
+keep10
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+  boot "$n" 4
+  case $n in 11 | 12 | 13) continue ;; esac
+  current "$n"
+  run >/dev/null
+done
+[ "$(left)" = 10 ] && has 11 && has 12 && has 13 && has 14 && has 5 && ! has 4 && ok "3 failed boots in a row are kept, the 4 oldest boots are removed" || bad "kept $(ls "$r/var/log/journal")"
+[ "$(tail -n 4 "$r/var/lib/avocado-journal-cleanup/boot-order" | tr '\n' ' ')" = "$(id 11) $(id 12) $(id 13) $(id 14) " ] && ok "the failed boots are in the boot-order file by modification time" || bad "boot-order: $(cat "$r/var/lib/avocado-journal-cleanup/boot-order")"
+
+echo "a boot-order file that lost its last lines"
+setup
+keep10
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  boot "$n" 4
+  current "$n"
+  run >/dev/null
+done
+head -n 7 "$r/var/lib/avocado-journal-cleanup/boot-order" >"$work/boot-order.short"
+mv "$work/boot-order.short" "$r/var/lib/avocado-journal-cleanup/boot-order"
+boot 11 4
+current 11
+run >/dev/null
+[ "$(left)" = 10 ] && has 8 && has 9 && has 10 && has 11 && ! has 1 && ok "the boots after the last line are kept, the oldest boot is removed" || bad "kept $(ls "$r/var/log/journal")"
 
 echo "boot-order file cannot be written"
+# The old file is read without error, so the script removes boots in the order
+# it has in memory and writes the file after. The modification times are in
+# the opposite order, so a fallback to them would remove the wrong boot.
+setup
+for n in 2 3 4 5 6; do
+  boot "$n" 4
+  current "$n"
+  run >/dev/null
+done
+for n in 2 3 4 5 6; do touch -t "2026010100$((20 - n))" "$r/var/log/journal/$(id "$n")"; done
+boot 7 4
+touch -t 202601010001 "$r/var/log/journal/$(id 7)"
+current 7
+cp "$r/var/lib/avocado-journal-cleanup/boot-order" "$work/boot-order.before"
+# /dev/full fails every write with ENOSPC, as a full /var does. A directory in
+# the place of the new file is the fallback where /dev/full does not exist.
+if [ -c /dev/full ]; then
+  ln -s /dev/full "$r/var/lib/avocado-journal-cleanup/boot-order.new"
+else
+  mkdir "$r/var/lib/avocado-journal-cleanup/boot-order.new"
+fi
+out=$(run 2>&1)
+[ "$(left)" = 5 ] && ! has 2 && has 3 && has 7 && ok "the oldest boot in the file is removed although the file cannot be written" || bad "kept $(ls "$r/var/log/journal"): $out"
+echo "$out" | grep -q "cannot write" && ok "a message says the file was not written" || bad "no message: $out"
+cmp -s "$work/boot-order.before" "$r/var/lib/avocado-journal-cleanup/boot-order" && ok "the old boot-order file is not changed" || bad "boot-order: $(cat "$r/var/lib/avocado-journal-cleanup/boot-order")"
+rm -rf "$r/var/lib/avocado-journal-cleanup/boot-order.new"
+run >/dev/null
+[ "$(tr '\n' ' ' <"$r/var/lib/avocado-journal-cleanup/boot-order")" = "$(id 3) $(id 4) $(id 5) $(id 6) $(id 7) " ] && ok "the next run writes the file again" || bad "boot-order: $(cat "$r/var/lib/avocado-journal-cleanup/boot-order")"
+
+echo "boot-order state directory cannot be created"
 setup
 for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
 current 7
 mkdir -p "$r/var"
 : >"$r/var/lib"
-out=$(run)
-[ "$(left)" = 7 ] && echo "$out" | grep -q "cannot read or write" && ok "nothing is removed and a message says why" || bad "left $(left): $out"
+out=$(run 2>&1)
+[ "$(left)" = 5 ] && has 7 && has 3 && ! has 2 && echo "$out" | grep -q "cannot write" && ok "boots are removed by modification time and a message says why" || bad "left $(left): $out"
+
+echo "something other than a file in the place of the boot-order file"
+setup
+for n in 1 2 3 4 5 6 7; do boot "$n" 4; done
+current 7
+mkdir -p "$r/var/lib/avocado-journal-cleanup/boot-order"
+out=$(run 2>&1)
+[ "$(left)" = 7 ] && echo "$out" | grep -q "cannot read" && ok "nothing is removed and a message says why" || bad "left $(left): $out"
 
 echo "boot-order file cannot be read"
 # A grep stub that prints the first boot of the file and then fails, as a read
