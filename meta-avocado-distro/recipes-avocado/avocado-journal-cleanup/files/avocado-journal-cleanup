@@ -214,8 +214,10 @@ for d in $ids; do
   if [ "$keep_boots" -eq 0 ] || [ "$kept" -lt "$keep_boots" ]; then
     kept=$((kept + 1))
     older="$d $older"
-  else
-    remove "$d" "$(size_kib "$jdir/$d")" "more than KEEP_BOOTS=$keep_boots boots"
+  elif ! remove "$d" "$(size_kib "$jdir/$d")" "more than KEEP_BOOTS=$keep_boots boots"; then
+    # Still on disk: count it, and let the size rule try it first.
+    kept=$((kept + 1))
+    older="$d $older"
   fi
 done
 
@@ -235,7 +237,7 @@ if [ "$max_use_mib" -gt 0 ]; then
     fi
   done
   if [ "$used" -gt "$limit" ]; then
-    log "the boot directories use $used KiB, more than MAX_USE_MIB=$max_use_mib, and only directories of this boot are left; journald limits these with SystemMaxUse"
+    log "the boot directories use $used KiB, more than MAX_USE_MIB=$max_use_mib, and no other boot directory can be removed; journald limits the directory of this boot with SystemMaxUse"
   fi
 fi
 
