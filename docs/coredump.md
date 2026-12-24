@@ -22,7 +22,7 @@ Use `coredumpctl list` and `coredumpctl info` on the device to see crashes.
 | 5 | `MaxUse=` | `256M` | `AVOCADO_COREDUMP_MAX_USE` |
 | 6 | `KeepFree=` | `512M` | `AVOCADO_COREDUMP_KEEP_FREE` |
 
-systemd-tmpfiles also removes core files that are older than 2 weeks.
+`MaxUse=` and `KeepFree=` are checked before and after each crash. After a crash, the new core file is not counted and not removed, so all core files together can use up to `MaxUse=` plus `ExternalSizeMax=` (512M with the defaults) until the next crash. systemd-tmpfiles also removes core files that are older than 2 weeks.
 
 ## Change the limits in a project
 

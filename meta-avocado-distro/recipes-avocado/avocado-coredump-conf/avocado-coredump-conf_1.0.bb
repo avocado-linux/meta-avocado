@@ -29,9 +29,14 @@ AVOCADO_COREDUMP_PROCESS_SIZE_MAX ?= "256M"
 # The largest core file to keep, after compression. A larger file is removed,
 # and the journal entry stays.
 AVOCADO_COREDUMP_EXTERNAL_SIZE_MAX ?= "256M"
-# Remove the oldest core files when all core files use more than this.
+# Before and after each crash, systemd-coredump removes old core files while
+# they use more than this. It removes the oldest file of the user with the
+# most files first. After a crash it does not count or remove the new file,
+# so the total can be this plus AVOCADO_COREDUMP_EXTERNAL_SIZE_MAX (512M with
+# the defaults) until the next crash removes old files again.
 AVOCADO_COREDUMP_MAX_USE ?= "256M"
-# Remove the oldest core files when /var has less than this free.
+# It also removes old core files while /var has less than this free. The
+# file of the newest crash is not removed at that crash.
 AVOCADO_COREDUMP_KEEP_FREE ?= "512M"
 
 RDEPENDS:${PN} = "systemd"
