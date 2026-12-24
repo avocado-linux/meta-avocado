@@ -184,6 +184,9 @@ jobs:
       - name: QEMU machine runner
         shell: bash
         run: bash meta-avocado-qemu/scripts/tests/test-run-qemu.sh
+      - name: avocado-journal-cleanup (journal directories of old boots)
+        shell: bash
+        run: bash meta-avocado-distro/recipes-avocado/avocado-journal-cleanup/tests/test-avocado-journal-cleanup.sh
       - name: Tegra boot.img packer and build-time kernel selection
         shell: bash
         run: |
