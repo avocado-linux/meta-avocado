@@ -492,7 +492,7 @@ What stays the same under a narrowed value:
 Constraints:
 
 - Keep `AVOCADO_MULTIKERNEL_MC_RECIPES` to whole `<mc>:<recipe>` pairs. An entry
-  without a recipe is skipped with a warning.
+  without a recipe fails the build: the merge finds no RPM manifest for it.
 - A narrowed build is for a local feed only. A published feed, its feed SBOM and
   its CVE report come from a full build: the `:pn-avocado-distro` scope leaves
   `avocado-cve-report` reading the full `AVOCADO_MULTIKERNEL_MC_RECIPES`, so in a
