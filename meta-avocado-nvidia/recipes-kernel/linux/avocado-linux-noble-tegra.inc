@@ -75,3 +75,12 @@ RDEPENDS:packagegroup-avocado-rootfs-modules:append = " \
     kernel-module-i2c-dev-${KERNEL_VERSION} \
 "
 KERNEL_MODULE_AUTOLOAD:append = " i2c-dev"
+
+# pstore: the L4T kernels build ramoops as a module and have no efi-pstore, so
+# ramoops (with the ramoops node of the Jetson device trees) is their only
+# backend. Put the module in the rootfs, not only in a BSP extension, so
+# systemd-pstore can load it before it looks for records
+# (systemd-pstore-avocado.conf in meta-avocado-distro). The linux-yocto 6.18
+# Jetson kernels build efi-pstore in, which is the backend there, so they do
+# not get it.
+RDEPENDS:packagegroup-avocado-rootfs-modules:append = " kernel-module-ramoops-${KERNEL_VERSION}"

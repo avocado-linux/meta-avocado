@@ -25,6 +25,9 @@ do_deploy:append() {
     CONFIG=${DEPLOYDIR}/${BOOTFILES_DIR_NAME}/config.txt
     if [ -f "$CONFIG" ]; then
         append_config_if_missing "include avocado-overlays.txt"
+        # The ramoops region for pstore, so a kernel panic is kept across the
+        # reboot (AVOCADO_RPI_RAMOOPS_OVERLAY in avocado-raspberrypi.inc).
+        append_config_if_missing "dtoverlay=${AVOCADO_RPI_RAMOOPS_OVERLAY}"
     fi
 }
 
