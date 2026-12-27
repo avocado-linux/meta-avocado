@@ -791,9 +791,9 @@ The exception is the multiconfig's own earlier copy, which a rebuild under the
 same name-version-release refreshes: the merge records every path it copied in
 ${DEPLOY_DIR}/avocado-multikernel/<mc>-copied.txt, and a multiconfig with no
 record yet adopts a file there that neither another multiconfig's record nor
-the default build's sstate manifest claims. Either way the manifest follows the files on disk. The merge publishes no list
-for a multiconfig with a named recipe whose package_write_rpm sstate manifest
-is missing, since every package of that recipe would read as not merged. The
+the default build's sstate manifest claims. Either way the manifest follows the
+files on disk. The merge fails when a named recipe's package_write_rpm sstate
+manifest is missing, since the feed would lack every RPM of that recipe. The
 task fails when the list is missing, or names none of the packages that
 multiconfig's package data holds. It also fails when a package of a named
 recipe, at the release package data says this build made, is not on the list

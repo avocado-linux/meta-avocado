@@ -58,10 +58,6 @@ do_multikernel_merge() {
         merged_list="${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}-rpms.txt"
         rm -f "${merged_list}" "${merged_list}.tmp"
     done
-    # Multiconfigs with a recipe whose RPMs could not be merged: their list is
-    # not published, so do_rpm_manifest stops on it rather than reading every
-    # package of that recipe as built but not merged.
-    unmerged_mcs=""
     # Multiconfigs with no record of what their merges copied (below): their
     # first merge, or a build directory whose earlier merges kept none. Read
     # before any entry merges, so every entry of such a multiconfig adopts.
@@ -154,8 +150,7 @@ do_multikernel_merge() {
         touch "${merged_list}.tmp"
         manifest="$(ls "${base}/sstate-control/manifest-"*"-${recipe}.package_write_rpm" 2>/dev/null | head -1)"
         if [ -z "${manifest}" ]; then
-            bbwarn "avocado-multikernel: no package_write_rpm manifest for '${recipe}' under ${base}/sstate-control; skipping its rpm merge, so no RPM list is published for multiconfig ${mc}"
-            unmerged_mcs="${unmerged_mcs} ${mc}"
+            bbfatal "avocado-multikernel: no package_write_rpm manifest for '${recipe}' under ${base}/sstate-control, so the feed would be missing every RPM multiconfig ${mc} built from it. Check that AVOCADO_MULTIKERNEL_MC_RECIPES names a recipe ${mc} builds."
         else
             bbnote "avocado-multikernel: merging alt-mc ${mc} recipe ${recipe} rpms into ${DEPLOY_DIR}/rpm (from ${manifest})"
             while read -r src; do
@@ -269,9 +264,6 @@ do_multikernel_merge() {
 
     for pair in ${AVOCADO_MULTIKERNEL_MC_RECIPES}; do
         merged_list="${DEPLOY_DIR}/avocado-multikernel/${pair%%:*}-rpms.txt"
-        case " ${unmerged_mcs} " in
-            *" ${pair%%:*} "*) rm -f "${merged_list}.tmp"; continue ;;
-        esac
         [ -f "${merged_list}.tmp" ] || continue
         sort -u -o "${merged_list}.tmp" "${merged_list}.tmp"
         mv -f "${merged_list}.tmp" "${merged_list}"

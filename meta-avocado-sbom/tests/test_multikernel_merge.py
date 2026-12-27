@@ -556,17 +556,16 @@ class MergeListTests(unittest.TestCase):
                     self.assertEqual(f.read(), "one")
                 self.assertNotIn("pulp-uploads/k.jsonl", self.recorded())
 
-    def test_a_recipe_without_its_sstate_manifest_publishes_no_list(self):
-        # Its packages would read as built in that tree and not merged, and be
-        # left out of the RPM manifest while the other recipe's kept the list.
+    def test_a_recipe_without_its_sstate_manifest_fails_the_merge(self):
+        # The feed would be served without that recipe's RPMs.
         self.feed_trees()
         os.remove(os.path.join(self.alt_base, "sstate-control",
                                "manifest-%s-%s.package_write_rpm" % (ARCH, KERNEL)))
-        result = self.merge()
-        self.assertIn("no RPM list is published for multiconfig %s" % MC, result.stderr)
+        result = self.merge(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no package_write_rpm manifest for '%s'" % KERNEL, result.stderr)
         with self.assertRaises(OSError):
             self.listed()
-        self.assertFalse(os.path.exists(rpms.merged_rpms_path(self.deploy, MC) + ".tmp"))
         with self.assertRaises(Fatal) as caught:
             self.feed_rpm_manifest()
         self.assertIn("no list of the RPMs its merge published", str(caught.exception))
