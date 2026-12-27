@@ -25,3 +25,4 @@ sshd:x:992:
 debug:x:985:
 adm:x:989:
 wheel:x:988:
+systemd-coredump:x:987:
