@@ -1,0 +1,30 @@
+[Unit]
+Description=Remove the journal directories of old boots
+# A new machine-id on every boot gives journald a new directory in
+# /var/log/journal on every boot. See avocado-journal-cleanup for the rules.
+ConditionPathIsDirectory=/var/log/journal
+RequiresMountsFor=/var/log/journal
+# After the flush, journald writes the persistent journal of this boot, so its
+# directory exists and has open files. The default dependencies order this unit
+# after sysinit.target, so the extension merge has put any confext settings in
+# /etc before it starts.
+After=systemd-journal-flush.service
+
+[Service]
+Type=oneshot
+ExecStart=@SBINDIR@/avocado-journal-cleanup
+Nice=19
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
