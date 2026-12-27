@@ -188,6 +188,9 @@ jobs:
       - name: avocado-var-grow
         shell: bash
         run: bash meta-avocado/recipes-core/avocado-var-grow/tests/test-avocado-var-grow.sh
+      - name: avocado-journal-cleanup (journal directories of old boots)
+        shell: bash
+        run: bash meta-avocado-distro/recipes-avocado/avocado-journal-cleanup/tests/test-avocado-journal-cleanup.sh
       - name: i.MX eMMC boot partition switch
         shell: bash
         run: bash meta-avocado-nxp/recipes-bsp/avocado-imx-bootpart/tests/test-avocado-imx-bootpart.sh
