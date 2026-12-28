@@ -157,6 +157,23 @@ do_multikernel_merge() {
             bbfatal "avocado-multikernel: could not derive a kernel version for mc '${mc}' from ${base}/rpm; refusing to publish a feed without its kernel"
         fi
 
+        # The filter below can't tell which recipe an RPM came from, so check
+        # that each one named here built RPMs it will take. The alt mc's sstate
+        # manifest for the recipe's do_package_write_rpm lists them.
+        manifest="$(ls "${TOPDIR}/tmp-${mc}/sstate-control/manifest-"*"-${recipe}.package_write_rpm" 2>/dev/null | head -1)"
+        if [ -z "${manifest}" ]; then
+            bbfatal "avocado-multikernel: no package_write_rpm manifest for '${recipe}' under ${TOPDIR}/tmp-${mc}/sstate-control, so the feed would be missing every RPM multiconfig ${mc} built from it. Check that AVOCADO_MULTIKERNEL_MC_RECIPES gives the recipe's PN and that ${mc} sets TMPDIR to ${TOPDIR}/tmp-${mc}."
+        fi
+        built=""
+        while read -r src; do
+            case "$(basename "${src}")" in
+                *"${altkver}"*.rpm) if [ -f "${src}" ]; then built=1; break; fi ;;
+            esac
+        done < "${manifest}"
+        if [ -z "${built}" ]; then
+            bbfatal "avocado-multikernel: '${recipe}' has no RPM for kernel ${altkver} in ${base}/rpm (its manifest is ${manifest}), so the feed would be missing it. Rebuild it with 'bitbake -c package_write_rpm -f mc:${mc}:${recipe}'."
+        fi
+
         mkdir -p "$(dirname "${merged_list}")"
         touch "${merged_list}.tmp"
         # Every path this multiconfig's merges copied, appended as copied and
