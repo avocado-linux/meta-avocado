@@ -575,6 +575,28 @@ class MergeListTests(unittest.TestCase):
         self.assertIn("%s/kernel-%s-5.15.199+git0+abc-r0.1.%s.rpm" % (ARCH, L4T, ARCH),
                       self.listed())
 
+    def test_a_recipe_whose_rpms_are_all_gone_fails_the_merge(self):
+        # Its manifest is still there, so only the files say what is missing.
+        for recipe in (KERNEL, OOT):
+            with self.subTest(recipe=recipe):
+                self.setUp()
+                self.build_trees()
+                for path in self.owned[recipe]:
+                    os.remove(path)
+                result = self.merge(check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("lists for '%s' are in" % recipe, result.stderr)
+                with self.assertRaises(OSError):
+                    self.listed()
+
+    def test_a_recipe_missing_some_rpms_merges_the_rest(self):
+        self.build_trees()
+        gone, kept = self.owned[OOT]
+        os.remove(gone)
+        self.merge()
+        self.assertIn(os.path.relpath(kept, self.alt_rpm), self.listed())
+        self.assertNotIn(os.path.relpath(gone, self.alt_rpm), self.listed())
+
     def test_the_feed_scope_manifest_needs_the_merge_list(self):
         self.feed_trees()
         with self.assertRaises(Fatal) as caught:
