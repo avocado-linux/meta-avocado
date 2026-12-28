@@ -128,6 +128,7 @@
               { "in": "bootfiles/start4x.elf", "out": "start4x.elf" },
               { "in": "vc4-kms-v3d.dtbo", "out": "overlays/vc4-kms-v3d.dtbo" },
               { "in": "dwc2.dtbo", "out": "overlays/dwc2.dtbo" },
+              { "in": "ramoops.dtbo", "out": "overlays/ramoops.dtbo" },
               "bcm2710-rpi-zero-2.dtb",
               "avocado-image-initramfs-raspberrypi0-2w.cpio.zst",
               "Image"

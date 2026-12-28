@@ -28,6 +28,7 @@ SRC_URI:append:rk3588 = " \
     file://avocado-core.cfg \
     file://avocado-extra.cfg \
     file://avocado-rk3588.cfg \
+    file://pstore.cfg \
 "
 
 inherit avocado-kernel-feed

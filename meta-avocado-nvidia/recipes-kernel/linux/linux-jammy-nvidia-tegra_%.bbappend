@@ -95,3 +95,10 @@ RDEPENDS:packagegroup-avocado-initramfs-modules = " \
 # the DLA and PVA had no driver and no /dev/nvhost-ctrl-* nodes. Versioned, so
 # it lands on this kernel's group and not on another kernel's in the same feed.
 RDEPENDS:packagegroup-avocado-rootfs-modules:append = " packagegroup-avocado-rootfs-modules-oot-${KERNEL_VERSION}"
+
+# pstore: avocado-extra.cfg builds ramoops as a module. Put it in the rootfs,
+# not only in a BSP extension, so systemd-pstore can load it before it looks
+# for records (systemd-pstore-avocado.conf in meta-avocado-distro). The
+# default linux-yocto Jetson kernel builds efi-pstore in, which is the backend
+# there, so it does not get it.
+RDEPENDS:packagegroup-avocado-rootfs-modules:append = " kernel-module-ramoops-${KERNEL_VERSION}"

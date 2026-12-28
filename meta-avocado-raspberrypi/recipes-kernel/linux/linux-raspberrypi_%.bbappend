@@ -8,6 +8,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI:append = " \
   file://avocado-core.cfg \
   file://avocado-extra.cfg \
+  file://pstore.cfg \
 "
 
 # DWARF for the kernel CVE filter (sbom-cve-check, see meta-avocado-sbom/README).

@@ -4,6 +4,7 @@ SRC_URI_SHARED = " \
   file://dm-verity.cfg.in \
   file://avocado-core.cfg \
   file://avocado-extra.cfg \
+  file://pstore.cfg \
 "
 SRC_URI:append:avocado-qemux86-64 = " \
   ${SRC_URI_SHARED} \
