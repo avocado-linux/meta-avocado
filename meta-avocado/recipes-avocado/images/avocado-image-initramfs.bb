@@ -49,5 +49,21 @@ create_dirs() {
     mkdir -p ${IMAGE_ROOTFS}/opt
 }
 
+avocado_initramfs_has_init() {
+    if [ ! -L ${IMAGE_ROOTFS}/sbin/init ] && [ ! -e ${IMAGE_ROOTFS}/sbin/init ] && \
+       [ ! -L ${IMAGE_ROOTFS}/init ] && [ ! -e ${IMAGE_ROOTFS}/init ]; then
+        bbfatal "${PN}: rootfs has no /sbin/init and no /init, so this initramfs cannot boot. \
+Top level: $(ls -A ${IMAGE_ROOTFS} | tr '\n' ' '). If do_rootfs did not run in this build, \
+rm_work or an external cleanup emptied the tree after it ran."
+    fi
+}
+
 IMAGE_PREPROCESS_COMMAND += "create_dirs;"
+IMAGE_PREPROCESS_COMMAND += "avocado_initramfs_has_init;"
 ROOTFS_POSTPROCESS_COMMAND += "cleanup_root_files;"
+ROOTFS_POSTPROCESS_COMMAND += "avocado_initramfs_has_init;"
+
+# rm_work deletes WORKDIR (including IMAGE_ROOTFS) while keeping do_rootfs
+# stamps, so a later rebuild that re-runs do_image without do_rootfs packs an
+# empty cpio with a non-executable placeholder init. Keep this small workdir.
+RM_WORK_EXCLUDE += "${PN}"
