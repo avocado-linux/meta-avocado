@@ -6,7 +6,8 @@ repos:
     url: https://github.com/avocado-linux/vendor-meta-tegra
     path: meta-tegra
     branch: scarthgap
-    commit: e784f27f3abcee8893e21d54fa1d9347f0c749a4
+    # Upstream commit; same tree as the mirror's sync merge e784f27f3a.
+    commit: 6d7cc8f27e8b3bda2abfa68b2fcfe8d6ecf10464
     layers:
       .:
 

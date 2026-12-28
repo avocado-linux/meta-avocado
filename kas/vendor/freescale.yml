@@ -6,7 +6,8 @@ repos:
     url: https://github.com/avocado-linux/vendor-meta-freescale.git
     path: meta-freescale
     branch: scarthgap
-    commit: bc1ec81e279dea75a23dd43716d4399ad28232a5
+    # Upstream commit; same tree as the mirror's sync merge bc1ec81e27.
+    commit: 3f6c18a3e5e7443363fd30ff79983686cf6851db
     layers:
       .:
   meta-freescale-3rdparty:

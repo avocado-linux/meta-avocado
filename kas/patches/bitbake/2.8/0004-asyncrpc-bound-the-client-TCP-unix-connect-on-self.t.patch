@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Fri, 17 Jul 2026 17:08:07 -0600
+Subject: [PATCH 04/15] asyncrpc: bound the client TCP/unix connect on
+ self.timeout
+
+The asyncrpc client bounded reads on self.timeout and the websocket connect
+on open_timeout, but connect_tcp and connect_unix awaited open_connection /
+connected the socket with no timeout at all. A server whose accept queue is
+momentarily unserviced - e.g. under concurrent multi-node load against a
+shared hashserv/prserv - would then wedge the client in the connect forever;
+_send_wrapper's retry never engages because a hang inside connect is not an
+exception, so a transient server stall becomes a permanent client hang.
+
+Wrap the TCP connect in asyncio.wait_for(..., self.timeout) and apply the
+same timeout to the unix socket before its blocking connect, mirroring the
+websocket path's open_timeout. A stalled accept now surfaces as a bounded,
+retryable error. wait_for(None)/settimeout(None) preserve the prior
+unbounded behaviour when no timeout is configured.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/asyncrpc/client.py | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/lib/bb/asyncrpc/client.py b/lib/bb/asyncrpc/client.py
+index 6fa2839f..9cf34886 100644
+--- a/lib/bb/asyncrpc/client.py
++++ b/lib/bb/asyncrpc/client.py
+@@ -61,7 +61,14 @@ class AsyncClient(object):
+ 
+     async def connect_tcp(self, address, port):
+         async def connect_sock():
+-            reader, writer = await asyncio.open_connection(address, port)
++            # Bound the connect on self.timeout. asyncio.open_connection never
++            # times out on its own, so a server whose accept queue is momentarily
++            # not serviced (e.g. under concurrent multi-node load) would wedge the
++            # client forever - only reads were bounded before. wait_for(None) keeps
++            # the unbounded behaviour when no timeout is configured.
++            reader, writer = await asyncio.wait_for(
++                asyncio.open_connection(address, port), self.timeout
++            )
+             return StreamConnection(reader, writer, self.timeout, self.max_chunk)
+ 
+         self._connect_sock = connect_sock
+@@ -75,7 +82,11 @@ class AsyncClient(object):
+                 # The socket must be opened synchronously so that CWD doesn't get
+                 # changed out from underneath us so we pass as a sock into asyncio
+                 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM, 0)
++                # Bound the blocking connect the same way connect_tcp/websocket
++                # bound theirs; asyncio takes the socket non-blocking below.
++                sock.settimeout(self.timeout)
+                 sock.connect(os.path.basename(path))
++                sock.settimeout(None)
+             finally:
+                 os.chdir(cwd)
+             reader, writer = await asyncio.open_unix_connection(sock=sock)

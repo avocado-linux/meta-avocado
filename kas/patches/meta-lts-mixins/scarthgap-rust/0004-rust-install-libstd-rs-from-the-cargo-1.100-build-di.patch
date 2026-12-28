@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lee Reinhardt <l.reinhardt@peridio.com>
+Date: Wed, 9 Dec 2026 09:39:11 -0700
+Subject: [PATCH 4/5] rust: install libstd-rs from the cargo 1.100 build dir
+
+Since cargo 1.100 the new build-dir layout is always enabled, so each
+crate's artifacts land in build/<crate>/<hash>/out/ and deps/ is no longer
+created. do_install still copied from deps/, which fails once libstd-rs
+is built with cargo 1.100.1. Copy from the new location, as
+openembedded-core does in its 1.100.0 recipe (fae96382d7).
+Upstream-Status: Inappropriate [specific to the Rust 1.100.1 backport in this series]
+---
+ recipes-devtools/rust/libstd-rs_1.100.1.bb | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/recipes-devtools/rust/libstd-rs_1.100.1.bb b/recipes-devtools/rust/libstd-rs_1.100.1.bb
+index b52a514..22bdb7f 100644
+--- a/recipes-devtools/rust/libstd-rs_1.100.1.bb
++++ b/recipes-devtools/rust/libstd-rs_1.100.1.bb
+@@ -45,11 +45,11 @@ do_compile:prepend () {
+ do_install () {
+     mkdir -p ${D}${rustlibdir}
+ 
+-    # With the incremental build support added in 1.24, the libstd deps directory also includes dependency
+-    # files that get installed. Those are really only needed to incrementally rebuild the libstd library
+-    # itself and don't need to be installed.
+-    rm -f ${B}/target/${RUST_TARGET_SYS}/${BUILD_DIR}/deps/*.d
+-    cp ${B}/target/${RUST_TARGET_SYS}/${BUILD_DIR}/deps/* ${D}${rustlibdir}
++    # Since cargo 1.100 the build-dir new layout is always enabled: each crate's
++    # artifacts are in build/<crate>/<hash>/out/ instead of deps/. The dependency
++    # files are only needed to incrementally rebuild libstd, don't install them.
++    rm -f ${B}/target/${RUST_TARGET_SYS}/${BUILD_DIR}/build/*/*/out/*.d
++    cp ${B}/target/${RUST_TARGET_SYS}/${BUILD_DIR}/build/*/*/out/* ${D}${rustlibdir}
+ }
+ 
+ BBCLASSEXTEND = "nativesdk"

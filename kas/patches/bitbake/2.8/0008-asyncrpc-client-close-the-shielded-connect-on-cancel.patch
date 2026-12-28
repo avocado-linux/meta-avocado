@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Javier Tia <javier@peridio.com>
+Date: Tue, 28 Jul 2026 16:11:20 -0600
+Subject: [PATCH 08/15] asyncrpc/client: close the shielded connect on
+ cancellation too
+
+The done-callback was attached only inside `except asyncio.TimeoutError`, so
+it covered the one exit the shield was added for and none of the others.
+CancelledError is a BaseException and never reaches that handler, and as
+`shield` unwinds it drops its own inner callback - leaving the connect running
+with no referent at all. Either it completes and the writer is never closed,
+or it fails and Python logs "exception was never retrieved". Both are what the
+helper's docstring claims to prevent.
+
+This is reachable in the exact scenario the timeout exists for: cancel a
+long-lived caller (hashserv's backfill worker at shutdown) while the upstream
+accept queue is wedged, and the socket is orphaned mid-handshake.
+
+Attach in `finally`, gated on not having taken the result. That covers the
+timeout, cancellation, and any future exit added later, without touching the
+success path where the caller owns the streams. A `finally` rather than
+`except BaseException` because the condition is "did we hand this off?", not
+"which exception was it".
+
+Verified by cancelling the connect mid-handshake against a listening socket:
+the previous code left it unclosed, this closes it.
+
+Signed-off-by: Javier Tia <javier@peridio.com>
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ lib/bb/asyncrpc/client.py | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/lib/bb/asyncrpc/client.py b/lib/bb/asyncrpc/client.py
+index 8a3b1d11..c81dc152 100644
+--- a/lib/bb/asyncrpc/client.py
++++ b/lib/bb/asyncrpc/client.py
+@@ -25,7 +25,9 @@ ADDR_TYPE_TCP = 1
+ ADDR_TYPE_WS = 2
+ 
+ def _close_stray_connection(task):
+-    """Close a connection that completed after its wait_for already timed out.
++    """Close a connection nobody is left to take: a connect that outlived the
++    wait_for which timed out on it, or one orphaned when the caller was
++    cancelled mid-handshake.
+ 
+     Retrieving the result (or exception) also marks it consumed, so a discarded
+     connect never surfaces as an "exception was never retrieved" warning.
+@@ -84,12 +86,12 @@ class AsyncClient(object):
+             # task and its fd leaks. Shielded, the task completes and the
+             # done-callback closes whatever it produced.
+             connecting = asyncio.ensure_future(asyncio.open_connection(address, port))
++            connected = None
+             try:
+-                reader, writer = await asyncio.wait_for(
++                connected = await asyncio.wait_for(
+                     asyncio.shield(connecting), timeout
+                 )
+             except asyncio.TimeoutError:
+-                connecting.add_done_callback(_close_stray_connection)
+                 # Mirror StreamConnection.recv(): asyncio.TimeoutError is not an
+                 # OSError before Python 3.11, so _send_wrapper's retry catch would
+                 # miss it and a slow accept queue would fail hard instead of
+@@ -97,6 +99,20 @@ class AsyncClient(object):
+                 raise ConnectionError(
+                     "Timed out connecting to %s:%s" % (address, port)
+                 )
++            finally:
++                # Whenever we did NOT take the result, the shielded connect is
++                # still running with nobody left to consume it - shield's own
++                # done-callback drops the inner one as it unwinds. That covers
++                # the timeout above and, importantly, cancellation of the
++                # enclosing task: CancelledError is a BaseException, so an
++                # except-clause here would never see it, and a long-lived caller
++                # cancelled mid-handshake (hashserv's backfill worker at
++                # shutdown, say) would orphan the socket exactly when the accept
++                # queue is wedged. Attaching in `finally` catches every exit that
++                # is not a successful hand-off.
++                if connected is None:
++                    connecting.add_done_callback(_close_stray_connection)
++            reader, writer = connected
+             return StreamConnection(reader, writer, self.timeout, self.max_chunk)
+ 
+         self._connect_sock = connect_sock

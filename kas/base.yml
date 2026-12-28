@@ -60,7 +60,12 @@ repos:
     url: https://github.com/avocado-linux/vendor-meta-lts-mixins
     path: meta-lts-mixins
     branch: scarthgap/rust
-    commit: dc3772e922fecbed0913fb88b5023eb354c2e70f
+    # Upstream plus the Rust 1.100.1 upgrade and SDK fixes from dc3772e.
+    commit: eedcdc7486ff15c3510c2ceff68c87d9db141312
+    patches:
+      avocado:
+        repo: meta-avocado
+        path: kas/patches/meta-lts-mixins/scarthgap-rust
     layers:
       .:
 
