@@ -150,9 +150,10 @@ do_multikernel_merge() {
         touch "${merged_list}.tmp"
         manifest="$(ls "${base}/sstate-control/manifest-"*"-${recipe}.package_write_rpm" 2>/dev/null | head -1)"
         if [ -z "${manifest}" ]; then
-            bbfatal "avocado-multikernel: no package_write_rpm manifest for '${recipe}' under ${base}/sstate-control, so the feed would be missing every RPM multiconfig ${mc} built from it. Check that AVOCADO_MULTIKERNEL_MC_RECIPES names a recipe ${mc} builds."
+            bbfatal "avocado-multikernel: no package_write_rpm manifest for '${recipe}' under ${base}/sstate-control, so the feed would be missing every RPM multiconfig ${mc} built from it. Check that AVOCADO_MULTIKERNEL_MC_RECIPES gives the recipe's PN and that ${mc} sets TMPDIR to ${base}."
         else
             bbnote "avocado-multikernel: merging alt-mc ${mc} recipe ${recipe} rpms into ${DEPLOY_DIR}/rpm (from ${manifest})"
+            merged_any=""
             while read -r src; do
                 # The manifest also carries the directory it created; -f drops
                 # that and any entry whose file is gone.
@@ -161,6 +162,7 @@ do_multikernel_merge() {
                     "${base}/deploy/rpm/"*) ;;
                     *) continue ;;
                 esac
+                merged_any=1
                 rel="${src#$rpmroot/}"
                 dest="${DEPLOY_DIR}/rpm/${rel}"
                 key="rpm/${rel}"
@@ -218,6 +220,9 @@ do_multikernel_merge() {
                 cp -a "${src}" "${dest}"
                 printf '%s\n' "${key}" >> "${copied}"
             done < "${manifest}"
+            if [ -z "${merged_any}" ]; then
+                bbfatal "avocado-multikernel: none of the RPMs ${manifest} lists for '${recipe}' are in ${rpmroot}, so the feed would be missing all of them. Rebuild it with 'bitbake -c package_write_rpm -f mc:${mc}:${recipe}', and check that ${mc} sets TMPDIR to ${base}."
+            fi
         fi
 
         # pulp-uploads/ is a separate, non-sstate deploy area that does not hit
