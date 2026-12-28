@@ -376,7 +376,7 @@ fi
 
 if [ -n "$vardev" ]; then
   echo "Mounting var partition: $vardev"
-  mount "$vardev" /sysroot/var
+  mount -t btrfs "$vardev" /sysroot/var
 else
   echo "WARNING: DATAPART_EXPAND not found on any disk"
 fi
