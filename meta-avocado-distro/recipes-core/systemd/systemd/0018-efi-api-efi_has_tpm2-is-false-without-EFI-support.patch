@@ -1,0 +1,32 @@
+From: WarrDoge <warr.doge@gmail.com>
+Date: Sun, 22 Nov 2026 23:00:00 +0200
+Subject: [PATCH] efi-api: efi_has_tpm2() is false without EFI support
+
+efi_has_tpm2() returns bool, but its !ENABLE_EFI branch returns
+-EOPNOTSUPP, which converts to true. A systemd built without EFI support
+therefore believes on every boot that the firmware reported a TPM2.
+systemd-tpm2-generator then hooks tpm2.target into sysinit.target, and
+tpm2.target wants and orders after dev-tpm0.device and dev-tpmrm0.device.
+On a board without a TPM, nothing after sysinit.target starts until both
+device jobs time out: 90 s in the initrd, and 90 s again after
+switch-root.
+
+Observed on a Raspberry Pi 5 booting through U-Boot (no EFI) with
+systemd 258.1 built without EFI support and no TPM in the devicetree:
+"Timed out waiting for device /dev/tpm0" twice per boot.
+
+Upstream-Status: Pending
+Signed-off-by: WarrDoge <warr.doge@gmail.com>
+---
+diff --git a/src/shared/efi-api.c b/src/shared/efi-api.c
+index bbc410c..a83ed00 100644
+--- a/src/shared/efi-api.c
++++ b/src/shared/efi-api.c
+@@ -587,7 +587,7 @@ bool efi_has_tpm2(void) {
+ 
+         return (cache = false);
+ #else
+-        return -EOPNOTSUPP;
++        return false;
+ #endif
+ }
