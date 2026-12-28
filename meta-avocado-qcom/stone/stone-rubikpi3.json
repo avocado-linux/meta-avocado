@@ -48,8 +48,9 @@
     "slot_detection": {
       "type": "command",
       "command": [
-        "avocado-bls",
-        "current-slot"
+        "sh",
+        "-c",
+        "command -v avocado-bls >/dev/null 2>&1 && exec avocado-bls current-slot; sed -n 's#.*root=/dev/disk/by-partlabel/system_\\([ab]\\).*#\\1#p' /proc/cmdline | grep ."
       ]
     },
     "os_artifacts": {

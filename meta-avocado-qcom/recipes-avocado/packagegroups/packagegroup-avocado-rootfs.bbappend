@@ -14,3 +14,11 @@
 # arrives later in an extension. Raspberry Pi and i.MX wire the fix the same way.
 RDEPENDS:${PN}:append:rubikpi3 = " systemd-serial-console-preset"
 RDEPENDS:${PN}:append:rb3gen2 = " systemd-serial-console-preset"
+
+# avocado-bls must be in the rootfs, not only in an extension. avocadoctl runs
+# the stone manifest's update.commit (`avocado-bls bless`) on the new OS's
+# first boot BEFORE it merges any extension, so a copy shipped by the BSP
+# extension is not on PATH yet: the commit fails, systemd-boot's try counter is
+# never cleared, and three reboots later the board falls back to the old slot.
+# Every board on this SoC boots through the same BLS entries.
+RDEPENDS:${PN}:append:qcm6490 = " avocado-bls"

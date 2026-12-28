@@ -7,8 +7,10 @@
 # USB 3. Both kernels (stock and PREEMPT_RT) behave the same.
 RDEPENDS:${PN}:append:qcm6490 = " linux-firmware-qcom-qcm6490-qupv3fw"
 
-# avocadoctl runs the boot pass in the initrd, before any extension is merged,
-# and a stone manifest's update.commit and update.rollback run avocado-bls
-# there. These boards expose no writable EFI variables, so without it in the
-# initramfs both fail with ENOENT and a verified update never blesses.
+# avocado-bls in the initramfs, for anything avocadoctl runs from the initrd.
+# These boards expose no writable EFI variables, so it is the only way to
+# touch systemd-boot's boot-assessment state. update.commit runs later, from
+# the real root after switch_root and before any extension is merged, so the
+# rootfs needs its own copy too (packagegroup-avocado-rootfs.bbappend). Do not
+# drop either one as a duplicate of the other.
 RDEPENDS:${PN}:append:qcm6490 = " avocado-bls"
