@@ -59,6 +59,11 @@ do_install:append () {
     # so there is nothing for the unit to commit.
     ln -sf /dev/null ${D}${sysconfdir}/systemd/system/systemd-machine-id-commit.service
 
+    # Mask systemd-userdb-load-credentials.service. It writes JSON user records
+    # into /etc/userdb/, which fails on every boot against the read-only erofs
+    # root filesystem.
+    ln -sf /dev/null ${D}${sysconfdir}/systemd/system/systemd-userdb-load-credentials.service
+
     # ${PN}-coredump-sysctl gets 50-coredump.conf by its path. Stop the build
     # if a systemd update moves the file, so that the root filesystem does not
     # lose the core_pattern without notice.
