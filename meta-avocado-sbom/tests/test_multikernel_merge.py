@@ -38,6 +38,8 @@ MC = "jetson-l4t"
 ARCH = "armv8a"
 L4T = "5.15.199-l4t-r36.5"
 MACHINE = "avocado-jetson-orin-nx"
+KERNEL = "linux-jammy-nvidia-tegra"
+OOT = "nvidia-kernel-oot"
 
 class Fatal(Exception):
     pass
@@ -230,6 +232,42 @@ class MergeListTests(unittest.TestCase):
         # Unversioned names: built in the alt tree, never merged.
         self.rpm(self.alt_rpm, "nvidia-kernel-oot", "36.5.2", "r0.3")
         self.rpm(self.alt_rpm, "base-files", "3.0.14")
+        self.alt_manifest(KERNEL, self.KERNEL_REL)
+        self.alt_manifest(OOT, self.OOT_REL, "%s/nvidia-kernel-oot-36.5.2-r0.3.%s.rpm" % (ARCH, ARCH))
+
+    def alt_manifest(self, recipe, *rels):
+        """What the alternate tree's do_package_write_rpm installed: the
+        directory it created, then each RPM."""
+        control = os.path.join(self.top, "tmp-%s" % MC, "sstate-control")
+        os.makedirs(control, exist_ok=True)
+        path = os.path.join(control, "manifest-%s-%s.package_write_rpm" % (ARCH, recipe))
+        with open(path, "w") as f:
+            f.write("%s/%s/\n" % (self.alt_rpm, ARCH))
+            f.writelines(os.path.join(self.alt_rpm, rel) + "\n" for rel in rels)
+        return path
+
+    def test_a_recipe_with_no_rpm_for_the_alt_kernel_fails_the_merge(self):
+        for recipe, rel in ((KERNEL, self.KERNEL_REL), (OOT, self.OOT_REL)):
+            with self.subTest(recipe=recipe):
+                self.setUp()
+                self.build_alt_tree()
+                # Not the recipe's own, but the kernel version still derives from it.
+                self.rpm(self.alt_rpm, "kernel-%s-other" % L4T, "1.0")
+                os.remove(os.path.join(self.alt_rpm, rel))
+                result = self.merge(check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("'%s' has no RPM for kernel 5.15.199 in" % recipe, result.stderr)
+                with self.assertRaises(OSError):
+                    self.listed()
+
+    def test_a_recipe_without_its_sstate_manifest_fails_the_merge(self):
+        self.build_alt_tree()
+        os.remove(self.alt_manifest(OOT))
+        result = self.merge(check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no package_write_rpm manifest for '%s'" % OOT, result.stderr)
+        with self.assertRaises(OSError):
+            self.listed()
 
     def test_the_list_is_what_the_feed_received(self):
         self.build_alt_tree()
@@ -280,6 +318,7 @@ class MergeListTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.listed()
 
+    OOT_REL = "%s/nv-kernel-module-nvidia-%s-36.5.2-r0.3.%s.rpm" % (ARCH, L4T, ARCH)
     KERNEL_REL = "%s/kernel-%s-5.15.199+git0+abc-r0.1.%s.rpm" % (ARCH, L4T, ARCH)
 
     def rewrite_alt_kernel(self):
