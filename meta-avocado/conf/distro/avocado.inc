@@ -97,6 +97,7 @@ SANITY_TESTED_DISTROS ?= " \
 # elsewhere, so reinstating them as part of a secure-boot port would be smuggling
 # an unrelated distro change in behind it.
 require conf/distro/include/avocado-security.inc
+require conf/distro/include/avocado-cve-products.inc
 
 # DISABLED 2026-05-31: the inline per-RPM upload (hooking do_package_write_rpm)
 # is a Pulp task storm at full-distro scale (1 task + 2 RBAC roles per RPM x ~30k)
