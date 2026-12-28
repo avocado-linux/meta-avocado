@@ -1,0 +1,4 @@
+# Instantiate tee-supplicant on OP-TEE's privileged device node (/dev/teepriv*).
+# Matching tee[0-9]* targets the client node (/dev/tee0), which tee-supplicant
+# cannot serve.
+SUBSYSTEM=="tee", KERNEL=="teepriv[0-9]*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="tee-supplicant@%k.service"
