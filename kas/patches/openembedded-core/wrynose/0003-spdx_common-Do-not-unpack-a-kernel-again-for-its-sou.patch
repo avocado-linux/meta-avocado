@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Wed, 2 Dec 2026 00:29:35 -0500
+Subject: [PATCH 3/3] spdx_common: Do not unpack a kernel again for its sources
+
+A kernel recipe may set S to its own unpack directory, as linux-qcom
+does with S = "${UNPACKDIR}/${BP}". do_symlink_kernsrc then moves the
+tree to STAGING_KERNEL_DIR, so S itself is not under work-shared and
+is_work_shared_spdx() returns False for it.
+
+With SPDX_INCLUDE_SOURCES (or SPDX_INCLUDE_COMPILED_SOURCES) set for
+such a kernel, get_patched_src() therefore runs do_unpack again from
+do_create_spdx. The kernel's do_unpack[cleandirs] names
+STAGING_KERNEL_DIR and STAGING_KERNEL_BUILDDIR, which do not move with
+WORKDIR, so this empties the shared kernel source and build artifacts
+after the kernel has built. Any recipe that reads them later fails, for
+example usbip-tools:
+
+  do_configure: Path does not exist:
+  .../work-shared/<machine>/kernel-source/tools/usb/usbip.
+
+Treat every kernel recipe as work-shared and copy its sources from
+STAGING_KERNEL_DIR, the same as a kernel whose S is STAGING_KERNEL_DIR.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ meta/lib/oe/spdx_common.py | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/meta/lib/oe/spdx_common.py b/meta/lib/oe/spdx_common.py
+index 6b1a409..33e07cd 100644
+--- a/meta/lib/oe/spdx_common.py
++++ b/meta/lib/oe/spdx_common.py
+@@ -38,6 +38,16 @@ def extract_licenses(filename):
+ 
+ 
+ def is_work_shared_spdx(d):
++    # A kernel recipe may set S to its own unpack directory (for example
++    # S = "${UNPACKDIR}/${BP}"), but do_symlink_kernsrc moves that tree to
++    # STAGING_KERNEL_DIR and the kernel and everything built against it use
++    # it from there. Unpacking such a kernel again here would run the
++    # kernel's do_unpack[cleandirs], which names STAGING_KERNEL_DIR and
++    # STAGING_KERNEL_BUILDDIR and so empties both under recipes still
++    # building against them (kernel-devsrc, out-of-tree modules, tools that
++    # copy from the kernel tree).
++    if bb.data.inherits_class("kernel", d):
++        return True
+     return "/work-shared/" in d.getVar("S")
+ 
+ 
+@@ -199,6 +209,8 @@ def get_patched_src(d):
+         # Copy source from work-share to spdx_workdir
+         if is_work_shared_spdx(d):
+             share_src = d.getVar("S")
++            if bb.data.inherits_class("kernel", d):
++                share_src = d.getVar("STAGING_KERNEL_DIR")
+             d.setVar("WORKDIR", spdx_workdir)
+             d.setVar("STAGING_DIR_NATIVE", spdx_sysroot_native)
+             # Copy source to ${SPDXWORK}, same basename dir of ${S};

@@ -1,0 +1,664 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Mon, 9 Nov 2026 15:09:22 -0500
+Subject: [PATCH 2/2] recipes: unpack paths for wrynose (UNPACKDIR)
+
+OE-core wrynose unpacks into ${UNPACKDIR} (${WORKDIR}/sources), git
+sources into ${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}, and rejects
+S = ${WORKDIR}. Point S, LIC_FILES_CHKSUM and install paths there.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ .../recipes-bsp/flash-writer/flash-writer.bb     | 16 ++++++++--------
+ .../recipes-bsp/qos/qosif-tp-user-module.bb      |  2 +-
+ meta-rz-bsp/recipes-bsp/qos/qosif-user-module.bb |  2 +-
+ .../trusted-firmware-a/bptool-native.bb          |  2 +-
+ .../parameter-block-generator-native.bb          |  2 +-
+ .../trusted-firmware-a_2.10.bb                   |  4 ++--
+ .../trusted-firmware-a_2.7.0.bb                  |  4 ++--
+ .../trusted-firmware-a_2.9.0.bb                  |  4 ++--
+ .../recipes-bsp/u-boot/u-boot-renesas.inc        |  2 +-
+ .../init-wl18xx/init-wl18xx_1.0.bb               |  4 ++--
+ .../recipes-connectivity/wlconf/wlconf_8.7.3.bb  |  2 +-
+ .../kernel-module-mmngr/kernel-module-mmngr.bb   |  2 +-
+ .../kernel-module-mmngrbuf.bb                    |  2 +-
+ .../kernel-module-qos/kernel-module-qos.bb       |  2 +-
+ .../kernel-module-vsp2driver.bb                  |  2 +-
+ .../kernel-module-vspm/kernel-module-vspm.bb     |  2 +-
+ .../kernel-module-vspmif/kernel-module-vspmif.bb |  2 +-
+ .../linux-libc-headers/linux-libc-headers_6.1.bb |  2 +-
+ .../linux-libc-headers_6.12.bb                   |  2 +-
+ .../linux/linux-renesas-rt_6.12.bbappend         |  6 +++---
+ .../linux/linux-renesas_6.12.bbappend            |  6 +++---
+ .../recipes-extend/audio-init/audio-init.bb      |  6 +++---
+ .../recipes-extend/v4l2-init/v4l2-init_1.0.bb    |  4 ++--
+ .../v4l2-init/v4l2-init_1.0.bbappend             |  2 +-
+ .../wayland/weston-init.bbappend                 |  2 +-
+ .../kernel-module-mmngr.bbappend                 |  2 +-
+ .../kernel-module-mmngrbuf.bbappend              |  2 +-
+ .../kernel-module-vspmif.bbappend                |  2 +-
+ .../linux-firmware/linux-firmware_%.bbappend     |  2 +-
+ .../bayer2raw/bayer2raw_1.0.bb                   |  2 +-
+ .../gstreamer/gstreamer1.0-plugin-vspfilter.bb   |  4 ++--
+ .../gstreamer/gstreamer1.0-plugin-vspmfilter.bb  |  2 +-
+ .../gstreamer1.0-plugins-bad_1.22.12.bbappend    |  2 +-
+ .../gstreamer1.0-plugins-base_1.22.12.bbappend   |  4 ++--
+ .../gstreamer1.0-plugins-good_1.22.12.bbappend   |  2 +-
+ .../gstreamer/gstreamer1.0_1.22.12.bbappend      |  2 +-
+ .../gstreamer/vspfilter-init.bb                  |  2 +-
+ .../mmngr-module/mmngr-user-module.bb            |  2 +-
+ .../mmngr-module/mmngr_lib.inc                   |  2 +-
+ .../mmngr-module/mmngrbuf-user-module.bb         |  2 +-
+ .../vspmif-module/vspmif-tp-user-module.bb       |  2 +-
+ .../vspmif-module/vspmif-user-module.bb          |  2 +-
+ 42 files changed, 62 insertions(+), 62 deletions(-)
+
+diff --git a/meta-rz-bsp/recipes-bsp/flash-writer/flash-writer.bb b/meta-rz-bsp/recipes-bsp/flash-writer/flash-writer.bb
+index 8f70fcc..4dd1523 100644
+--- a/meta-rz-bsp/recipes-bsp/flash-writer/flash-writer.bb
++++ b/meta-rz-bsp/recipes-bsp/flash-writer/flash-writer.bb
+@@ -41,14 +41,14 @@ SRC_URI:smarc-rzg3l = "file://Flash_Writer_SCIF_RZG3L_SMARC_LPDDR4.mot"
+ 
+ inherit deploy
+ 
+-S:rzg2l-family = "${WORKDIR}/git"
+-S:rzg2h-family = "${WORKDIR}/git"
+-S:rzg3e-family = "${WORKDIR}"
+-S:rzv2h-family = "${WORKDIR}"
+-S:rzv2n-family = "${WORKDIR}"
+-S:rzg3s-family = "${WORKDIR}/${BPN}"
+-S:rzt2h-family = "${WORKDIR}"
+-S:rzg3l-family = "${WORKDIR}"
++S:rzg2l-family = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
++S:rzg2h-family = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
++S:rzg3e-family = "${UNPACKDIR}"
++S:rzv2h-family = "${UNPACKDIR}"
++S:rzv2n-family = "${UNPACKDIR}"
++S:rzg3s-family = "${UNPACKDIR}/${BPN}"
++S:rzt2h-family = "${UNPACKDIR}"
++S:rzg3l-family = "${UNPACKDIR}"
+ PMIC_BUILD_DIR = "${S}/build_pmic"
+ 
+ do_compile:rzg2l-family() {
+diff --git a/meta-rz-bsp/recipes-bsp/qos/qosif-tp-user-module.bb b/meta-rz-bsp/recipes-bsp/qos/qosif-tp-user-module.bb
+index 400418b..f4924ab 100644
+--- a/meta-rz-bsp/recipes-bsp/qos/qosif-tp-user-module.bb
++++ b/meta-rz-bsp/recipes-bsp/qos/qosif-tp-user-module.bb
+@@ -6,7 +6,7 @@ DEPENDS = "qosif-user-module"
+ PN = "qosif-tp-user-module"
+ PR = "r0"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ QOSIF_TP_DIR = "qos_if-tp-user/files/qos_if"
+ 
+ includedir = "${RENESAS_DATADIR}/include"
+diff --git a/meta-rz-bsp/recipes-bsp/qos/qosif-user-module.bb b/meta-rz-bsp/recipes-bsp/qos/qosif-user-module.bb
+index c5b46a1..320079b 100644
+--- a/meta-rz-bsp/recipes-bsp/qos/qosif-user-module.bb
++++ b/meta-rz-bsp/recipes-bsp/qos/qosif-user-module.bb
+@@ -6,7 +6,7 @@ DEPENDS = "kernel-module-qos"
+ PN = "qosif-user-module"
+ PR = "r0"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ QOSIF_LIB_DIR = "qos_if-module/files/qos_if"
+ 
+ EXTRA_OEMAKE = "ARCH=${TARGET_ARCH}"
+diff --git a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/bptool-native.bb b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/bptool-native.bb
+index 634f1ba..8f896ae 100644
+--- a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/bptool-native.bb
++++ b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/bptool-native.bb
+@@ -14,7 +14,7 @@ SRC_URI = "${URL};protocol=https;nobranch=1"
+ 
+ PV = "v2.7+git"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ do_configure () {
+         sed -i '/^LDLIBS/ s,$, \$\{BUILD_LDFLAGS},' ${S}/tools/renesas/rz_boot_param/Makefile
+diff --git a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/parameter-block-generator-native.bb b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/parameter-block-generator-native.bb
+index 67b5f16..a5f9518 100644
+--- a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/parameter-block-generator-native.bb
++++ b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/parameter-block-generator-native.bb
+@@ -14,7 +14,7 @@ SRC_URI = "${URL};protocol=https;nobranch=1"
+ 
+ PV = "v2.10+git"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ do_configure[noexec] = "1"
+ do_compile[noexec] = "1"
+diff --git a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.10.bb b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.10.bb
+index 8bdafa9..38bc62b 100644
+--- a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.10.bb
++++ b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.10.bb
+@@ -2,10 +2,10 @@ require trusted-firmware-a-renesas.inc
+ 
+ COMPATIBLE_MACHINE = "(rzg3e-family|rzv2h-family|rzg2l-family|rzg3s-family|rzt2h-family|rzv2n-family|rzg3l-family)"
+ 
+-LIC_FILES_CHKSUM = "file://${WORKDIR}/git/docs/license.rst;md5=b2c740efedc159745b9b31f88ff03dde"
++LIC_FILES_CHKSUM = "file://${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/docs/license.rst;md5=b2c740efedc159745b9b31f88ff03dde"
+ PV = "2.10+git${SRCPV}"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ TFA_URI ?= "git://github.com/renesas-rz/rzg_trusted-firmware-a.git;protocol=https"
+ TFA_REV ?= "181ce7f954bdb34cf913a22744074faed5a0f8df"
+diff --git a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.7.0.bb b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.7.0.bb
+index f190c82..edd065b 100644
+--- a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.7.0.bb
++++ b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.7.0.bb
+@@ -2,10 +2,10 @@ require trusted-firmware-a-renesas.inc
+ 
+ COMPATIBLE_MACHINE = "(rzg3e-family|rzv2h-evk)"
+ 
+-LIC_FILES_CHKSUM = "file://${WORKDIR}/git/docs/license.rst;md5=b2c740efedc159745b9b31f88ff03dde"
++LIC_FILES_CHKSUM = "file://${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/docs/license.rst;md5=b2c740efedc159745b9b31f88ff03dde"
+ PV = "2.7+git${SRCPV}"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ TFA_URI ?= "git://github.com/renesas-rz/rzg_trusted-firmware-a.git;protocol=https"
+ TFA_REV:rzg3e-family = "01ca346330ed617fce814000c62ac7762eea4bdb"
+diff --git a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.9.0.bb b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.9.0.bb
+index 0853812..0db7e2e 100644
+--- a/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.9.0.bb
++++ b/meta-rz-bsp/recipes-bsp/trusted-firmware-a/trusted-firmware-a_2.9.0.bb
+@@ -3,10 +3,10 @@ require trusted-firmware-a-renesas.inc
+ COMPATIBLE_MACHINE = "(rzg2l-family|rzg2h-family)"
+ 
+ LIC_FILES_CHKSUM = " \
+-	file://${WORKDIR}/git/docs/license.rst;md5=b2c740efedc159745b9b31f88ff03dde \
++	file://${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/docs/license.rst;md5=b2c740efedc159745b9b31f88ff03dde \
+ "
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ TFA_URI ?= "git://github.com/renesas-rz/rzg_trusted-firmware-a.git;protocol=https"
+ TFA_REV ?= "69ad8fc4d38f31cddbfd9dfc8cccfb6b8609dcb9"
+diff --git a/meta-rz-bsp/recipes-bsp/u-boot/u-boot-renesas.inc b/meta-rz-bsp/recipes-bsp/u-boot/u-boot-renesas.inc
+index b752c24..95169ff 100644
+--- a/meta-rz-bsp/recipes-bsp/u-boot/u-boot-renesas.inc
++++ b/meta-rz-bsp/recipes-bsp/u-boot/u-boot-renesas.inc
+@@ -12,7 +12,7 @@ UBOOT_SREC ?= "u-boot-elf.${UBOOT_SREC_SUFFIX}"
+ UBOOT_SREC_IMAGE ?= "u-boot-elf-${MACHINE}-${PV}-${PR}.${UBOOT_SREC_SUFFIX}"
+ UBOOT_SREC_SYMLINK ?= "u-boot-elf-${MACHINE}.${UBOOT_SREC_SUFFIX}"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ B = "${WORKDIR}/build"
+ 
+ do_configure[cleandirs] = "${B}"
+diff --git a/meta-rz-bsp/recipes-connectivity/init-wl18xx/init-wl18xx_1.0.bb b/meta-rz-bsp/recipes-connectivity/init-wl18xx/init-wl18xx_1.0.bb
+index 8edb5f1..16aedc9 100644
+--- a/meta-rz-bsp/recipes-connectivity/init-wl18xx/init-wl18xx_1.0.bb
++++ b/meta-rz-bsp/recipes-connectivity/init-wl18xx/init-wl18xx_1.0.bb
+@@ -7,11 +7,11 @@ SRC_URI:append = " \
+ 	file://COPYING.MIT \
+ "
+ 
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ do_install() {
+         install -d ${D}/${sysconfdir}/profile.d
+-        install -m 0644 ${WORKDIR}/wl18xx-init.sh ${D}/${sysconfdir}/profile.d/wl18xx-init.sh
++        install -m 0644 ${UNPACKDIR}/wl18xx-init.sh ${D}/${sysconfdir}/profile.d/wl18xx-init.sh
+ }
+ 
+ do_configure[noexec] = "1"
+diff --git a/meta-rz-bsp/recipes-connectivity/wlconf/wlconf_8.7.3.bb b/meta-rz-bsp/recipes-connectivity/wlconf/wlconf_8.7.3.bb
+index 7d1745a..774535b 100644
+--- a/meta-rz-bsp/recipes-connectivity/wlconf/wlconf_8.7.3.bb
++++ b/meta-rz-bsp/recipes-connectivity/wlconf/wlconf_8.7.3.bb
+@@ -6,7 +6,7 @@ LIC_FILES_CHKSUM = "file://README;beginline=1;endline=21;md5=adc05a1903d3f107f85
+ SRCREV = "5048b59a444ac59ba7171d6e122d5a84581aebf2"
+ SRC_URI = "git://git.ti.com/wilink8-wlan/18xx-ti-utils.git;branch=master"
+ 
+-S = "${WORKDIR}/git/wlconf"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/wlconf"
+ 
+ EXTRA_OEMAKE = "CC="${CC}""
+ 
+diff --git a/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bb b/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bb
+index a68ddf7..dd87bbd 100644
+--- a/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bb
++++ b/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bb
+@@ -5,7 +5,7 @@ require mmngr_drv.inc
+ PN = "kernel-module-mmngr"
+ PR = "r0"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ MMNGR_DRV_DIR = "mmngr_drv/mmngr/mmngr-module/files/mmngr"
+ 
+ MMNGR_CFG:rzg3e-family ?= "MMNGR_RZG3E"
+diff --git a/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bb b/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bb
+index 4872f8e..7d524da 100644
+--- a/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bb
++++ b/meta-rz-bsp/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bb
+@@ -5,7 +5,7 @@ require mmngr_drv.inc
+ PN = "kernel-module-mmngrbuf"
+ PR = "r0"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ MMNGRBUF_DRV_DIR = "mmngr_drv/mmngrbuf/mmngrbuf-module/files/mmngrbuf"
+ 
+ includedir = "/usr/local/include"
+diff --git a/meta-rz-bsp/recipes-kernel/kernel-module-qos/kernel-module-qos.bb b/meta-rz-bsp/recipes-kernel/kernel-module-qos/kernel-module-qos.bb
+index ae3d6a1..a20783e 100644
+--- a/meta-rz-bsp/recipes-kernel/kernel-module-qos/kernel-module-qos.bb
++++ b/meta-rz-bsp/recipes-kernel/kernel-module-qos/kernel-module-qos.bb
+@@ -24,7 +24,7 @@ SRC_URI = " \
+ 	file://0001-qos_drv-fix-conflict-with-newer-kernel-version.patch \
+ "
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ QOS_DRV_DIR = "qos-module/files/qos/drv"
+ 
+ includedir = "${RENESAS_DATADIR}/include"
+diff --git a/meta-rz-bsp/recipes-kernel/kernel-module-vsp2driver/kernel-module-vsp2driver.bb b/meta-rz-bsp/recipes-kernel/kernel-module-vsp2driver/kernel-module-vsp2driver.bb
+index e429908..2241bac 100755
+--- a/meta-rz-bsp/recipes-kernel/kernel-module-vsp2driver/kernel-module-vsp2driver.bb
++++ b/meta-rz-bsp/recipes-kernel/kernel-module-vsp2driver/kernel-module-vsp2driver.bb
+@@ -19,7 +19,7 @@ SRCREV = "b3a116d8ce68371cac21011ca3b3190ae3576987"
+ 
+ SRC_URI = "${VSP2DRIVER_URL};branch=${BRANCH};protocol=https"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ SRC_URI:append = " \
+     file://0001-vsp2driver-Change-return-type-of-platform_driver-rem.patch \
+diff --git a/meta-rz-bsp/recipes-kernel/kernel-module-vspm/kernel-module-vspm.bb b/meta-rz-bsp/recipes-kernel/kernel-module-vspm/kernel-module-vspm.bb
+index 5154da1..61f1fd2 100644
+--- a/meta-rz-bsp/recipes-kernel/kernel-module-vspm/kernel-module-vspm.bb
++++ b/meta-rz-bsp/recipes-kernel/kernel-module-vspm/kernel-module-vspm.bb
+@@ -18,7 +18,7 @@ SRCREV = "1c184a8dafb2a95df89ce6cdcb1218a99252db42"
+ 
+ SRC_URI = "${VSPM_DRV_URL};branch=${BRANCH};protocol=https"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ VSPM_DRV_DIR = "vspm-module/files/vspm"
+ includedir = "/usr/local/include"
+ 
+diff --git a/meta-rz-bsp/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bb b/meta-rz-bsp/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bb
+index a038682..2e84a26 100644
+--- a/meta-rz-bsp/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bb
++++ b/meta-rz-bsp/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bb
+@@ -21,7 +21,7 @@ SRCREV = "ddafe5d6f0ac0a6924da5bb3d613672cc8416dc5"
+ 
+ SRC_URI = "${VSPMIF_DRV_URL};branch=${BRANCH};protocol=https"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ VSPMIF_DRV_DIR = "vspm_if-module/files/vspm_if"
+ 
+ includedir = "/usr/local/include"
+diff --git a/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.1.bb b/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.1.bb
+index 59e320c..0a6f8f4 100644
+--- a/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.1.bb
++++ b/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.1.bb
+@@ -24,4 +24,4 @@ SRC_URI = "${KERNEL_URL};branch=${BRANCH};protocol=https"
+ 
+ FILESEXTRAPATHS:prepend := "${THISDIR}/../linux/files:"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+diff --git a/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.12.bb b/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.12.bb
+index f88831d..cde26c4 100644
+--- a/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.12.bb
++++ b/meta-rz-bsp/recipes-kernel/linux-libc-headers/linux-libc-headers_6.12.bb
+@@ -26,4 +26,4 @@ SRC_URI = "${KERNEL_URL};branch=${BRANCH};protocol=https"
+ 
+ FILESEXTRAPATHS:prepend := "${THISDIR}/../linux/files:"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+diff --git a/meta-rz-bsp/recipes-kernel/linux/linux-renesas-rt_6.12.bbappend b/meta-rz-bsp/recipes-kernel/linux/linux-renesas-rt_6.12.bbappend
+index d5e6bf3..4490f25 100644
+--- a/meta-rz-bsp/recipes-kernel/linux/linux-renesas-rt_6.12.bbappend
++++ b/meta-rz-bsp/recipes-kernel/linux/linux-renesas-rt_6.12.bbappend
+@@ -31,10 +31,10 @@ do_download_firmware() {
+ }
+ 
+ do_download_firmware:rzg2h-family () {
+-       install -m 755 ${WORKDIR}/r8a779x_usb3_v*.dlmem ${FIRMWARE_DIR}
+-       install -m 755 ${WORKDIR}/regulatory* ${FIRMWARE_DIR}
++       install -m 755 ${UNPACKDIR}/r8a779x_usb3_v*.dlmem ${FIRMWARE_DIR}
++       install -m 755 ${UNPACKDIR}/regulatory* ${FIRMWARE_DIR}
+        mkdir -p ${FIRMWARE_DIR}/ti-connectivity
+-       install -m 755 ${WORKDIR}/TIInit_11.8.32.bts ${FIRMWARE_DIR}/ti-connectivity
++       install -m 755 ${UNPACKDIR}/TIInit_11.8.32.bts ${FIRMWARE_DIR}/ti-connectivity
+ }
+ addtask do_download_firmware after do_configure before do_compile
+ 
+diff --git a/meta-rz-bsp/recipes-kernel/linux/linux-renesas_6.12.bbappend b/meta-rz-bsp/recipes-kernel/linux/linux-renesas_6.12.bbappend
+index d5e6bf3..4490f25 100644
+--- a/meta-rz-bsp/recipes-kernel/linux/linux-renesas_6.12.bbappend
++++ b/meta-rz-bsp/recipes-kernel/linux/linux-renesas_6.12.bbappend
+@@ -31,10 +31,10 @@ do_download_firmware() {
+ }
+ 
+ do_download_firmware:rzg2h-family () {
+-       install -m 755 ${WORKDIR}/r8a779x_usb3_v*.dlmem ${FIRMWARE_DIR}
+-       install -m 755 ${WORKDIR}/regulatory* ${FIRMWARE_DIR}
++       install -m 755 ${UNPACKDIR}/r8a779x_usb3_v*.dlmem ${FIRMWARE_DIR}
++       install -m 755 ${UNPACKDIR}/regulatory* ${FIRMWARE_DIR}
+        mkdir -p ${FIRMWARE_DIR}/ti-connectivity
+-       install -m 755 ${WORKDIR}/TIInit_11.8.32.bts ${FIRMWARE_DIR}/ti-connectivity
++       install -m 755 ${UNPACKDIR}/TIInit_11.8.32.bts ${FIRMWARE_DIR}/ti-connectivity
+ }
+ addtask do_download_firmware after do_configure before do_compile
+ 
+diff --git a/meta-rz-distro/recipes-extend/audio-init/audio-init.bb b/meta-rz-distro/recipes-extend/audio-init/audio-init.bb
+index a64bcdc..19435b5 100644
+--- a/meta-rz-distro/recipes-extend/audio-init/audio-init.bb
++++ b/meta-rz-distro/recipes-extend/audio-init/audio-init.bb
+@@ -7,16 +7,16 @@ SRC_URI:append = " \
+     file://audio.sh \
+     file://COPYING.MIT \
+ "
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ inherit systemd
+ 
+ do_install() {
+     install -d ${D}${systemd_system_unitdir}
+-    install -m 0644 ${WORKDIR}/audio-init.service ${D}${systemd_system_unitdir}/audio-init.service
++    install -m 0644 ${UNPACKDIR}/audio-init.service ${D}${systemd_system_unitdir}/audio-init.service
+ 
+     install -d ${D}${bindir}
+-    install -m 0755 ${WORKDIR}/audio.sh ${D}${bindir}/audio.sh
++    install -m 0755 ${UNPACKDIR}/audio.sh ${D}${bindir}/audio.sh
+ }
+ 
+ SYSTEMD_SERVICE:${PN} = "audio-init.service"
+diff --git a/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bb b/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bb
+index e151d69..fa478e9 100644
+--- a/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bb
++++ b/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bb
+@@ -10,7 +10,7 @@ SRC_URI = " \
+ 	file://COPYING.MIT \
+ "
+ 
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ FILES:${PN} += " \
+ 	${systemd_unitdir}/system/v4l2-init.service \
+@@ -18,5 +18,5 @@ FILES:${PN} += " \
+ 
+ do_install:append() {
+ 	install -d ${D}/${systemd_unitdir}/system
+-	install -m 0644 ${WORKDIR}/v4l2-init.service ${D}/${systemd_unitdir}/system
++	install -m 0644 ${UNPACKDIR}/v4l2-init.service ${D}/${systemd_unitdir}/system
+ }
+diff --git a/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bbappend b/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bbappend
+index 3a635af..14a2eb0 100644
+--- a/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bbappend
++++ b/meta-rz-distro/recipes-extend/v4l2-init/v4l2-init_1.0.bbappend
+@@ -6,7 +6,7 @@ SRC_URI:append = " \
+ 
+ do_install:append () {
+ 	install -d ${D}/root
+-	install -m 0744 ${WORKDIR}/v4l2-init.sh ${D}/root/v4l2-init.sh
++	install -m 0744 ${UNPACKDIR}/v4l2-init.sh ${D}/root/v4l2-init.sh
+ }
+ 
+ FILES:${PN} += " /root/v4l2-init.sh "
+diff --git a/meta-rz-distro/recipes-graphics/wayland/weston-init.bbappend b/meta-rz-distro/recipes-graphics/wayland/weston-init.bbappend
+index ac11bc4..51ea359 100644
+--- a/meta-rz-distro/recipes-graphics/wayland/weston-init.bbappend
++++ b/meta-rz-distro/recipes-graphics/wayland/weston-init.bbappend
+@@ -18,7 +18,7 @@ do_install:append() {
+ 
+ 	# Set XDG_RUNTIME_DIR to /run/user/$UID (e.g. run/user/0)
+ 	install -d ${D}/${sysconfdir}/profile.d
+-	install -m 0755 ${WORKDIR}/weston.sh ${D}/${sysconfdir}/profile.d/weston.sh
++	install -m 0755 ${UNPACKDIR}/weston.sh ${D}/${sysconfdir}/profile.d/weston.sh
+ }
+ 
+ USERADD_PARAM:${PN} = "--system --home /home/weston --shell /bin/sh --user-group -G video,input,render,wayland weston"
+diff --git a/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bbappend b/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bbappend
+index 2e667da..1ca5620 100644
+--- a/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bbappend
++++ b/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngr.bbappend
+@@ -6,7 +6,7 @@ SRC_URI:append = " \
+ 
+ do_install:append() {
+     install -d ${D}${sysconfdir}/udev/rules.d
+-    install -m 0644 ${WORKDIR}/99-rgnmm.rules ${D}${sysconfdir}/udev/rules.d/
++    install -m 0644 ${UNPACKDIR}/99-rgnmm.rules ${D}${sysconfdir}/udev/rules.d/
+ }
+ 
+ FILES:${PN}:append = " ${sysconfdir}/udev/rules.d/99-rgnmm.rules"
+diff --git a/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bbappend b/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bbappend
+index ecdccec..444e143 100644
+--- a/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bbappend
++++ b/meta-rz-distro/recipes-kernel/kernel-module-mmngr/kernel-module-mmngrbuf.bbappend
+@@ -6,7 +6,7 @@ SRC_URI:append = " \
+ 
+ do_install:append() {
+     install -d ${D}${sysconfdir}/udev/rules.d
+-    install -m 0644 ${WORKDIR}/99-rgnmmbuf.rules ${D}${sysconfdir}/udev/rules.d/
++    install -m 0644 ${UNPACKDIR}/99-rgnmmbuf.rules ${D}${sysconfdir}/udev/rules.d/
+ }
+ 
+ FILES:${PN}:append = " ${sysconfdir}/udev/rules.d/99-rgnmmbuf.rules"
+diff --git a/meta-rz-distro/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bbappend b/meta-rz-distro/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bbappend
+index d9563f6..8bfdc28 100644
+--- a/meta-rz-distro/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bbappend
++++ b/meta-rz-distro/recipes-kernel/kernel-module-vspmif/kernel-module-vspmif.bbappend
+@@ -6,7 +6,7 @@ SRC_URI:append = " \
+ 
+ do_install:append() {
+     install -d ${D}${sysconfdir}/udev/rules.d
+-    install -m 0644 ${WORKDIR}/99-vspm_if.rules ${D}${sysconfdir}/udev/rules.d/
++    install -m 0644 ${UNPACKDIR}/99-vspm_if.rules ${D}${sysconfdir}/udev/rules.d/
+ }
+ 
+ FILES:${PN}:append = " ${sysconfdir}/udev/rules.d/99-vspm_if.rules"
+diff --git a/meta-rz-distro/recipes-kernel/linux-firmware/linux-firmware_%.bbappend b/meta-rz-distro/recipes-kernel/linux-firmware/linux-firmware_%.bbappend
+index 6133395..fbe24fc 100644
+--- a/meta-rz-distro/recipes-kernel/linux-firmware/linux-firmware_%.bbappend
++++ b/meta-rz-distro/recipes-kernel/linux-firmware/linux-firmware_%.bbappend
+@@ -10,7 +10,7 @@ SRCREV_FORMAT:smarc-rzg3l = "default_cyw-fmac-nvram"
+ 
+ do_install:append:smarc-rzg3l() {
+ 	install -d ${D}${nonarch_base_libdir}/firmware/cypress
+-	install -m 0644 ${WORKDIR}/cyw-fmac-nvram/cyfmac4373-sdio.2AE.txt \
++	install -m 0644 ${UNPACKDIR}/cyw-fmac-nvram/cyfmac4373-sdio.2AE.txt \
+ 		${D}${nonarch_base_libdir}/firmware/cypress/cyfmac4373-sdio.txt
+ 
+ 	install -d ${D}${nonarch_base_libdir}/firmware/brcm
+diff --git a/meta-rz-distro/recipes-multimedia/bayer2raw/bayer2raw_1.0.bb b/meta-rz-distro/recipes-multimedia/bayer2raw/bayer2raw_1.0.bb
+index 8537cde..1618ccc 100755
+--- a/meta-rz-distro/recipes-multimedia/bayer2raw/bayer2raw_1.0.bb
++++ b/meta-rz-distro/recipes-multimedia/bayer2raw/bayer2raw_1.0.bb
+@@ -18,7 +18,7 @@ inherit pkgconfig
+ 
+ DEPENDS = "virtual/libgles2"
+ 
+-S = "${WORKDIR}/bayer2raw"
++S = "${UNPACKDIR}/bayer2raw"
+ 
+ PACKAGES = "${PN}-dbg ${PN}-dev ${PN}"
+ 
+diff --git a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspfilter.bb b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspfilter.bb
+index 11eb224..f12f685 100755
+--- a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspfilter.bb
++++ b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspfilter.bb
+@@ -18,7 +18,7 @@ SRC_URI = " \
+ 
+ SRCREV = "5984661366b7b0bdc79fb34b6dfbaaf9dba24623"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ 
+ inherit meson pkgconfig
+@@ -42,7 +42,7 @@ FILES:${PN}-dbg = " \
+ "
+ 
+ do_install:append() {
+-    install -Dm 644 ${WORKDIR}/${VSPFILTER_CONF} ${D}/etc/gstvspfilter.conf
++    install -Dm 644 ${UNPACKDIR}/${VSPFILTER_CONF} ${D}/etc/gstvspfilter.conf
+ }
+ 
+ RDEPENDS:${PN} = "kernel-module-vsp2driver gstreamer1.0 gstreamer1.0-plugins-base"
+diff --git a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspmfilter.bb b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspmfilter.bb
+index d12da6a..fbe3cb4 100644
+--- a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspmfilter.bb
++++ b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugin-vspmfilter.bb
+@@ -21,7 +21,7 @@ SRCREV ?= "f8966fd8d5e43806626e983499f83e381e9d9056"
+ SRCREV:rzg3e-family = "bdf95b989066ea841b1ee406c9761e7b89c00421"
+ SRCREV:rzg2h-family = "bdf95b989066ea841b1ee406c9761e7b89c00421"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ PV = "1.22.12"
+ 
+ FILES:${PN} = " \
+diff --git a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-bad_1.22.12.bbappend b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-bad_1.22.12.bbappend
+index 84175b9..1a25091 100644
+--- a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-bad_1.22.12.bbappend
++++ b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-bad_1.22.12.bbappend
+@@ -17,7 +17,7 @@ SRC_URI:append:mali-family = " \
+ 
+ SRCREV = "ceac55ae56085391caa2b8f460757ddd9b9233ed"
+ 
+-S  = "${WORKDIR}/git"
++S  = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ DEPENDS += "bayer2raw virtual/libgles2 mmngr-user-module mmngrbuf-user-module"
+ 
+diff --git a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-base_1.22.12.bbappend b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-base_1.22.12.bbappend
+index b25e651..5360c3e 100644
+--- a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-base_1.22.12.bbappend
++++ b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-base_1.22.12.bbappend
+@@ -8,10 +8,10 @@ SRC_URI:append = " \
+ "
+ SRCREV = "66da448e0d15a4b1e7b638299092b4b549dba974"
+ 
+-S  = "${WORKDIR}/git"
++S  = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ do_install:append() {
+-    install -Dm 644 ${WORKDIR}/gstpbfilter.conf ${D}${sysconfdir}/gstpbfilter.conf
++    install -Dm 644 ${UNPACKDIR}/gstpbfilter.conf ${D}${sysconfdir}/gstpbfilter.conf
+     sed -i "s/default/vspmfilter/g" ${D}/etc/gstpbfilter.conf
+ }
+ 
+diff --git a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-good_1.22.12.bbappend b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-good_1.22.12.bbappend
+index 9945fab..569e81a 100644
+--- a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-good_1.22.12.bbappend
++++ b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0-plugins-good_1.22.12.bbappend
+@@ -10,7 +10,7 @@ SRCREV = "93c06eee9526652b5adccca31abf442d866634d2"
+ DEPENDS += "mmngrbuf-user-module"
+ RDEPENDS:${PN} += "mmngrbuf-user-module"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ EXTRA_OEMESON:append = " \
+     -Dignore-fps-of-video-standard=true \
+diff --git a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0_1.22.12.bbappend b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0_1.22.12.bbappend
+index 010e4eb..bedce3e 100644
+--- a/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0_1.22.12.bbappend
++++ b/meta-rz-distro/recipes-multimedia/gstreamer/gstreamer1.0_1.22.12.bbappend
+@@ -8,4 +8,4 @@ SRC_URI:append = " \
+ 
+ SRCREV = "160c3291156859b98bd7a5ad9e38f3ca01707dea"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+diff --git a/meta-rz-distro/recipes-multimedia/gstreamer/vspfilter-init.bb b/meta-rz-distro/recipes-multimedia/gstreamer/vspfilter-init.bb
+index bda56af..bfc5906 100755
+--- a/meta-rz-distro/recipes-multimedia/gstreamer/vspfilter-init.bb
++++ b/meta-rz-distro/recipes-multimedia/gstreamer/vspfilter-init.bb
+@@ -9,7 +9,7 @@ SRC_URI:append = " \
+ 
+ do_install() {
+     install -d ${D}/${sysconfdir}/profile.d
+-    install -m 0755 ${WORKDIR}/vspfilter-setting.sh ${D}/${sysconfdir}/profile.d/vspfilter-setting.sh
++    install -m 0755 ${UNPACKDIR}/vspfilter-setting.sh ${D}/${sysconfdir}/profile.d/vspfilter-setting.sh
+ }
+ 
+ do_configure[noexec] = "1"
+diff --git a/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr-user-module.bb b/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr-user-module.bb
+index f40edf4..3311bbd 100644
+--- a/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr-user-module.bb
++++ b/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr-user-module.bb
+@@ -6,7 +6,7 @@ PN = "mmngr-user-module"
+ PR = "r0"
+ RDEPENDS:${PN} = "kernel-module-mmngr"
+ 
+-S = "${WORKDIR}/git/libmmngr/mmngr"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/libmmngr/mmngr"
+ 
+ EXTRA_OECONF =  "${@bb.utils.contains("DISTRO_FEATURES", "mm-test", \
+     " --enable-mmngr-test", "", d)}"
+diff --git a/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr_lib.inc b/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr_lib.inc
+index 97036c4..14739d8 100644
+--- a/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr_lib.inc
++++ b/meta-rz-distro/recipes-multimedia/mmngr-module/mmngr_lib.inc
+@@ -3,7 +3,7 @@ require include/rz-distro-common.inc
+ 
+ LICENSE = "MIT"
+ LIC_FILES_CHKSUM = "\
+-    file://${WORKDIR}/git/COPYING.MIT;md5=30a99e0d36a3da1f5cf93c070ad7888a"
++    file://${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/COPYING.MIT;md5=30a99e0d36a3da1f5cf93c070ad7888a"
+ 
+ MMNGR_LIB_URI = "git://github.com/renesas-rz/mmngr_lib"
+ 
+diff --git a/meta-rz-distro/recipes-multimedia/mmngr-module/mmngrbuf-user-module.bb b/meta-rz-distro/recipes-multimedia/mmngr-module/mmngrbuf-user-module.bb
+index 023c76a..995b683 100644
+--- a/meta-rz-distro/recipes-multimedia/mmngr-module/mmngrbuf-user-module.bb
++++ b/meta-rz-distro/recipes-multimedia/mmngr-module/mmngrbuf-user-module.bb
+@@ -6,7 +6,7 @@ PN = "mmngrbuf-user-module"
+ PR = "r0"
+ RDEPENDS:${PN} = "kernel-module-mmngrbuf"
+ 
+-S = "${WORKDIR}/git/libmmngr/mmngrbuf"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/libmmngr/mmngrbuf"
+ 
+ EXTRA_OECONF =  "${@bb.utils.contains("DISTRO_FEATURES", "mm-test", \
+     " --enable-mmngrbuf-test", "", d)}"
+diff --git a/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-tp-user-module.bb b/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-tp-user-module.bb
+index 7838814..16c92c9 100644
+--- a/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-tp-user-module.bb
++++ b/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-tp-user-module.bb
+@@ -7,7 +7,7 @@ PN = "vspmif-tp-user-module"
+ PR = "r0"
+ RDEPENDS:${PN} = "vspmif-user-module mmngr-user-module"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ VSPMIF_TP_DIR = "vspm_if-tp-user/files/vspm_if"
+ 
+ # Get Wordsize of test app and change their names later to avoid override
+diff --git a/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-user-module.bb b/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-user-module.bb
+index dddb049..b07f53c 100644
+--- a/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-user-module.bb
++++ b/meta-rz-distro/recipes-multimedia/vspmif-module/vspmif-user-module.bb
+@@ -7,7 +7,7 @@ PN = "vspmif-user-module"
+ PR = "r0"
+ RDEPENDS:${PN} = "kernel-module-vspmif mmngr-user-module"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ VSPMIF_LIB_DIR = "vspm_if-module/files/vspm_if"
+ 
+ EXTRA_OEMAKE = "ARCH=${TARGET_ARCH}"

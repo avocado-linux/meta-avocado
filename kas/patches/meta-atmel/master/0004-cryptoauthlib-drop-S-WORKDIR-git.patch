@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Tue, 25 Aug 2026 15:17:38 -0400
+Subject: [PATCH 4/7] cryptoauthlib: drop S = ${WORKDIR}/git
+
+wrynose bitbake.conf sets S for git fetches and do_unpack rejects the
+explicit assignment.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ recipes-security/cryptoauthlib/cryptoauthlib_git.bb | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/recipes-security/cryptoauthlib/cryptoauthlib_git.bb b/recipes-security/cryptoauthlib/cryptoauthlib_git.bb
+index b8edc88..69753e6 100644
+--- a/recipes-security/cryptoauthlib/cryptoauthlib_git.bb
++++ b/recipes-security/cryptoauthlib/cryptoauthlib_git.bb
+@@ -11,7 +11,6 @@ SRC_URI = "git://github.com/MicrochipTech/cryptoauthlib.git;branch=main;protocol
+ PV = "1.0+git${SRCPV}"
+ SRCREV = "055dd4afafb019db1f4d61880aa441832139faa2"
+ 
+-S = "${WORKDIR}/git"
+ 
+ DEPENDS = "udev openssl"
+ RDEPENDS:${PN} = "libp11 (>= 0.4.10) gnutls-bin"

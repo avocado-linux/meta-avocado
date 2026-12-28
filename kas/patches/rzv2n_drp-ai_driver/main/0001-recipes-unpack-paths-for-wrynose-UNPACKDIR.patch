@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Mon, 9 Nov 2026 15:09:23 -0500
+Subject: [PATCH] recipes: unpack paths for wrynose (UNPACKDIR)
+
+OE-core wrynose unpacks into ${UNPACKDIR} (${WORKDIR}/sources), git
+sources into ${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}, and rejects
+S = ${WORKDIR}. Point S, LIC_FILES_CHKSUM and install paths there.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ .../meta-rz-drpai/recipes-core/lib-ruhmi/lib-ruhmi.bb        | 5 +++--
+ .../linux/kernel-module-drpai/kernel-module-drpai.bb         | 2 +-
+ .../linux/kernel-module-udmabuf/kernel-module-udmabuf.bb     | 2 +-
+ 3 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/meta-rz-features/meta-rz-drpai/recipes-core/lib-ruhmi/lib-ruhmi.bb b/meta-rz-features/meta-rz-drpai/recipes-core/lib-ruhmi/lib-ruhmi.bb
+index 45b884d..ffffe89 100644
+--- a/meta-rz-features/meta-rz-drpai/recipes-core/lib-ruhmi/lib-ruhmi.bb
++++ b/meta-rz-features/meta-rz-drpai/recipes-core/lib-ruhmi/lib-ruhmi.bb
+@@ -1,7 +1,7 @@
+ SUMMARY = "RUHMI LIB install into rootfs /usr/lib/"
+ SECTION = "libs"
+ LICENSE = "(Apache-2.0)"
+-LIC_FILES_CHKSUM = "file://${WORKDIR}/lib_binaries/licenses/LICENSE;md5=0ba5044c64ef53cb0189c9546081e228"
++LIC_FILES_CHKSUM = "file://lib_binaries/licenses/LICENSE;md5=0ba5044c64ef53cb0189c9546081e228"
+ 
+ RUHMI_VER = "RUHMI_R2026-06_v2.8.0-hotfix"
+ 
+@@ -13,13 +13,14 @@ SRC_URI:smarc-rzv2l = "file://lib_ruhmi-RZV2L.tar.gz"
+ RDEPENDS:${PN} = "mmngrbuf-user-module mmngr-user-module"
+ DEPENDS = "mmngr-user-module mmngrbuf-user-module"
+ 
++S = "${UNPACKDIR}"
+ SOLIBS = ".so"
+ FILES_SOLIBSDEV = ""
+ 
+ do_install() {
+     install -d ${D}${libdir}/
+ 
+-    for f in ${WORKDIR}/lib_binaries/*.${RUHMI_VER}; do
++    for f in ${UNPACKDIR}/lib_binaries/*.${RUHMI_VER}; do
+         install -m 0755 $f ${D}${libdir}/
+ 
+         fname=$(basename $f)
+diff --git a/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-drpai/kernel-module-drpai.bb b/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-drpai/kernel-module-drpai.bb
+index 9e93830..2ffeda3 100644
+--- a/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-drpai/kernel-module-drpai.bb
++++ b/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-drpai/kernel-module-drpai.bb
+@@ -16,7 +16,7 @@ PV:rzv2n-family = "1.5.0"
+ PV:smarc-rzv2l = "2.3.0"
+ 
+ PR = "r0"
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ DRPAI_DRV_DIR = ""
+ DRPAI_DRV_DIR:rzv2h-family = "v2h"
+diff --git a/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-udmabuf/kernel-module-udmabuf.bb b/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-udmabuf/kernel-module-udmabuf.bb
+index c4d6b13..7dedb8a 100644
+--- a/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-udmabuf/kernel-module-udmabuf.bb
++++ b/meta-rz-features/meta-rz-drpai/recipes-kernel/linux/kernel-module-udmabuf/kernel-module-udmabuf.bb
+@@ -22,7 +22,7 @@ SRC_URI:append = " \
+     file://0002-update-to-use-device_create_managed_software_node-fu.patch \
+ "
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}"
+ 
+ # Build u-dma-buf kernel module without suffix
+ KERNEL_MODULE_PACKAGE_SUFFIX = ""

@@ -1,0 +1,4 @@
+0001-rust-Upgrade-1.98.1-1.99.0.patch
+0002-rust-Upgrade-1.99.0-1.100.1.patch
+0003-rust-Do-not-deny-warnings-in-the-1.100.1-bootstrap.patch
+0004-rust-install-libstd-rs-from-the-cargo-1.100-build-di.patch

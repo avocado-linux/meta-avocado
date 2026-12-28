@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Justin Schneck <j.schneck@peridio.com>
+Date: Fri, 3 Apr 2026 22:09:25 -0400
+Subject: [PATCH 2/3] staging: Allow identical symlinks from different recipes
+ in sysroot
+
+When two recipes install the same file into the sysroot, check if both
+are symlinks pointing to the same target before aborting. This handles
+the case where e.g. clang-cross and clang15-cross both install
+identical tool symlinks like ${TARGET_PREFIX}lld -> ../lld.
+
+Previously this always caused a fatal error even when the files were
+identical, making it impossible to have multiple clang cross-compiler
+versions coexist in the same build.
+
+Signed-off-by: Justin Schneck <j.schneck@peridio.com>
+---
+ meta/classes-global/staging.bbclass | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/meta/classes-global/staging.bbclass b/meta/classes-global/staging.bbclass
+index 1008867..4ca5296 100644
+--- a/meta/classes-global/staging.bbclass
++++ b/meta/classes-global/staging.bbclass
+@@ -414,6 +414,7 @@ python extend_recipe_sysroot() {
+     manifests = {}
+     # All files that we're going to be installing, to find conflicts.
+     fileset = {}
++    fileset_src = {}
+ 
+     invalidate_tasks = set()
+     for f in os.listdir(depdir):
+@@ -576,13 +577,22 @@ python extend_recipe_sysroot() {
+ 
+                     # Check if files have already been installed by another
+                     # recipe and abort if they have, explaining what recipes are
+-                    # conflicting.
++                    # conflicting. Allow identical symlinks (e.g. clang-cross
++                    # and clang15-cross both providing the same tool symlinks).
+                     hashname = targetdir + dest
+                     if not hashname.endswith("/"):
+                         if hashname in fileset:
+-                            bb.fatal("The file %s is installed by both %s and %s, aborting" % (dest, c, fileset[hashname]))
++                            is_same = False
++                            othersrc = fileset_src.get(hashname)
++                            if othersrc and os.path.islink(l) and os.path.islink(othersrc):
++                                is_same = os.readlink(l) == os.readlink(othersrc)
++                            if is_same:
++                                bb.warn("The file %s is installed by both %s and %s, but is an identical symlink, allowing" % (dest, c, fileset[hashname]))
++                            else:
++                                bb.fatal("The file %s is installed by both %s and %s, aborting" % (dest, c, fileset[hashname]))
+                         else:
+                             fileset[hashname] = c
++                            fileset_src[hashname] = l
+ 
+             # Having multiple identical manifests in each sysroot eats diskspace so
+             # create a shared pool of them and hardlink if we can.

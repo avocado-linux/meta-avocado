@@ -1,0 +1,7 @@
+0001-layer-add-wrynose-to-LAYERSERIES_COMPAT_atmel.patch
+0002-layer-drop-meta-arm-from-LAYERDEPENDS_atmel.patch
+0003-wic-move-sdimage.wks-to-files-wic.patch
+0004-cryptoauthlib-drop-S-WORKDIR-git.patch
+0005-cryptoauthlib-add-Upstream-Status-to-the-pkcs11-KeyL.patch
+0006-cryptoauthlib-sign-off-the-carried-pkcs11-KeyLen-pat.patch
+0007-cryptoauthlib-set-CMAKE_POLICY_VERSION_MINIMUM-3.5.patch
